@@ -1,113 +1,40 @@
-"use client";
-
-import { motion } from "framer-motion";
-import { Card, CardContent } from "@/components/ui/card";
+import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowLeft, Gavel, FileCheck, Scale, AlertTriangle, RefreshCcw } from "lucide-react";
+import { Fact, LegalPage, OPERATOR, Operator } from "@/components/work/legal";
+
+export const metadata: Metadata = { title: "Terms", description: "The terms for using DeltaPro." };
+
+const SECTIONS = [
+  { title: "Who these terms are with", body: <><p>These terms are between the organization that uses DeltaPro and the operator of this site. If you use DeltaPro because of your job, your organization’s own rules apply to you too.</p><Operator /></> },
+  { title: "What DeltaPro does", body: <p>DeltaPro helps organizations plan shifts and keep records of attendance, time off, payroll, expenses, equipment, documents, tasks and performance. Which parts you can use depends on your plan and your role.</p> },
+  { title: "Accounts", body: <ul>
+    <li>Give accurate details and keep your password to yourself. Don’t share an account.</li>
+    <li>Admins decide who has an account and what role they have. They can deactivate accounts.</li>
+    <li>Tell your admin quickly if you think someone else has used your account.</li>
+  </ul> },
+  { title: "Your organization’s responsibilities", body: <ul>
+    <li>Having the right to record the personal data it enters, and telling its people about it. The <Link href="/privacy" className="text-foreground underline underline-offset-4">privacy page</Link> says what is stored.</li>
+    <li>Checking that rotas, leave policies and working hours follow the employment law and contracts that apply to it.</li>
+    <li>Checking every payroll run before it is finalized or paid.</li>
+    <li>Deciding which plugins and assistants to allow, and what they may see.</li>
+  </ul> },
+  { title: "Payroll, tax and working time", body: <p>DeltaPro calculates from the rules and figures it has been given. Those can be incomplete or out of date for your country or your case. It doesn’t send money, file taxes or give legal, tax or financial advice. Marking a run or an invoice as paid only records it.</p> },
+  { title: "Automatic suggestions", body: <p>Generated rotas, explanations and assistant answers can be wrong. A person should check them before relying on them, especially when they affect someone’s work or pay.</p> },
+  { title: "Fair use", body: <><p>Don’t:</p><ul>
+    <li>try to reach data that isn’t yours, or get around permissions or plan limits;</li>
+    <li>upload malware, or anything you have no right to share;</li>
+    <li>overload the service or interfere with other people’s use of it;</li>
+    <li>use it to harass anyone or to treat people unlawfully.</li>
+  </ul></> },
+  { title: "Your content", body: <p>What your organization enters stays its own. The operator may store and process it to run the service, and may send it to the services your organization connects.</p> },
+  { title: "Other services", body: <p>Plugins connect DeltaPro to services run by others. Those services have their own terms, and may change or stop working.</p> },
+  { title: "Plans and seats", body: <p>Plans limit how many people an organization can have and which features it can use. If the operator sells plans online, Paddle is the seller, takes the payment and sends the invoice under its own terms, which you see at checkout. A subscription renews every month until an admin cancels it. Otherwise, price and payment are agreed with the operator directly.</p> },
+  { title: "Availability", body: <p>These terms don’t promise a level of uptime or support. Keep your own copy of records you must be able to produce, such as payslips and payroll registers.</p> },
+  { title: "Ending use", body: <p>You can stop using DeltaPro at any time. Export what you need first. Ask the operator to close an organization or delete its data, because there is no button for that in the app.</p> },
+  { title: "Law", body: <p>Governing law: <Fact value={OPERATOR.law} missing="not stated. The operator of this site has not said which law applies." /> Nothing here takes away rights that the law says you can’t give up.</p> },
+  { title: "Changes to these terms", body: <p>The date at the top changes when these terms do.</p> },
+];
 
 export default function TermsPage() {
-  const lastUpdated = new Date().toLocaleDateString('en-US', {
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric'
-  });
-
-  return (
-    <div className="min-h-screen bg-background relative overflow-hidden">
-      {/* Background Orbs */}
-      <div className="absolute top-0 -right-4 w-72 h-72 bg-primary/10 rounded-full mix-blend-multiply filter blur-3xl opacity-30 animate-blob" />
-      <div className="absolute bottom-0 -left-4 w-72 h-72 bg-signal/10 rounded-full mix-blend-multiply filter blur-3xl opacity-30 animate-blob animation-delay-2000" />
-
-      <div className="container mx-auto px-4 py-20 relative z-10">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="max-w-4xl mx-auto"
-        >
-          <Link href="/" className="group inline-flex items-center gap-2 text-sm font-bold text-muted-foreground hover:text-primary transition-colors mb-12">
-            <div className="h-8 w-8 rounded-xl bg-muted/50 flex items-center justify-center group-hover:bg-primary/10 group-hover:text-primary transition-all">
-              <ArrowLeft className="h-4 w-4" />
-            </div>
-            Back to Home
-          </Link>
-
-          <header className="space-y-4 mb-12">
-            <motion.div
-              initial={{ opacity: 0, x: -20 }}
-              animate={{ opacity: 1, x: 0 }}
-              className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 text-primary text-xs font-semibold font-mono uppercase tracking-[0.12em]"
-            >
-              <FileCheck className="h-3 w-3" /> Agreement
-            </motion.div>
-            <h1 className="text-3xl md:text-5xl font-semibold tracking-tight leading-none">
-              Terms of <span className="text-primary">Service.</span>
-            </h1>
-            <p className="text-muted-foreground font-medium font-mono uppercase tracking-[0.12em] text-xs">
-              Last Updated: {lastUpdated}
-            </p>
-          </header>
-
-          <Card className="border bg-background/50 overflow-hidden rounded-2xl">
-            <CardContent className="p-8 md:p-12 space-y-12">
-
-              <section className="space-y-4">
-                <div className="flex items-center gap-3 text-primary mb-2">
-                  <div className="h-10 w-10 rounded-xl bg-primary/10 flex items-center justify-center">
-                    <Gavel className="h-5 w-5" />
-                  </div>
-                  <h2 className="text-2xl font-semibold tracking-tight">System Access</h2>
-                </div>
-                <p className="text-muted-foreground leading-relaxed font-medium">
-                  Welcome to DeltaPro by <Link href="https://utkristi-io.netlify.app" className="text-primary hover:underline">Utkristi.io</Link>. This application is an enterprise-grade demonstration platform. By accessing our services, you agree to comply with our operational framework and security protocols.
-                </p>
-              </section>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                <div className="p-6 rounded-2xl bg-muted/30 border border-border/40 space-y-4">
-                  <h3 className="text-lg font-semibold flex items-center gap-2">
-                    <Scale className="h-4 w-4 text-primary" /> User Obligations
-                  </h3>
-                  <p className="text-sm text-muted-foreground font-medium leading-relaxed">
-                    Account holders are responsible for maintaining the confidentiality of their credentials and for all activities that occur under their administrative instance. Accuracy of workforce data is paramount for the integrity of the scheduling engine.
-                  </p>
-                </div>
-
-                <div className="p-6 rounded-2xl bg-muted/30 border border-border/40 space-y-4">
-                  <h3 className="text-lg font-semibold flex items-center gap-2 text-amber-600">
-                    <AlertTriangle className="h-4 w-4" /> Usage Rights
-                  </h3>
-                  <p className="text-sm text-muted-foreground font-medium leading-relaxed">
-                    We reserve the right to modify system functionalities or reset demonstration instances to maintain platform stability. Unauthorized exploitation of platform logic or security is strictly prohibited.
-                  </p>
-                </div>
-              </div>
-
-              <section className="space-y-4 pt-4">
-                <div className="flex items-center gap-3 text-foreground mb-2">
-                  <div className="h-10 w-10 rounded-xl bg-muted flex items-center justify-center">
-                    <RefreshCcw className="h-5 w-5" />
-                  </div>
-                  <h2 className="text-2xl font-semibold tracking-tight">Modifications</h2>
-                </div>
-                <p className="text-muted-foreground leading-relaxed font-medium">
-                  DeltaPro is rapidly evolving. We reserve the right to update these terms to reflect new enterprise capabilities or regulatory requirements. Continued use of the platform after updates constitutes acceptance of the refined framework.
-                </p>
-              </section>
-
-              <footer className="pt-8 border-t border-border/40 flex flex-col sm:flex-row items-center justify-between gap-4">
-                <p className="text-xs font-medium text-muted-foreground font-mono uppercase tracking-[0.12em]">
-                  Enterprise Resilience Framework
-                </p>
-                <div className="flex gap-4">
-                  <Link href="/privacy" className="text-xs font-semibold font-mono uppercase tracking-[0.12em] text-emerald-600 hover:underline">
-                    Privacy Policy
-                  </Link>
-                </div>
-              </footer>
-            </CardContent>
-          </Card>
-        </motion.div>
-      </div>
-    </div>
-  );
+  return <LegalPage title="Terms" intro="The terms for using this software, in plain language." sections={SECTIONS} />;
 }

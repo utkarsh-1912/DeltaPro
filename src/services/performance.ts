@@ -1,7 +1,9 @@
-import { Role } from "@prisma/client";
+import { Role, type Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { audit, notify } from "@/lib/activity";
 import { HttpError, canActOnUser, isPeopleAdmin, type SessionUser } from "@/lib/api";
+import { newestFirst, sortedBy, type PageInput } from "@/lib/paging";
+import { assertPeople } from "./shared";
 
 const PERSON = { select: { id: true, name: true, email: true, image: true } } as const;
 export const DEFAULT_QUESTIONS = [
@@ -28,28 +30,47 @@ async function recomputeGoal(goalId: string) {
 
 const GOAL_INCLUDE = { owner: PERSON, keyResults: { orderBy: { updatedAt: "asc" as const } }, parent: { select: { id: true, title: true } }, cycle: { select: { id: true, name: true } } };
 
-/** ?scope=mine | team | company | all (all = everything the actor may see). */
-export async function listGoals(actor: SessionUser, opts: { scope?: string | null; ownerId?: string | null; cycleId?: string | null }) {
+const byScope = sortedBy({ field: "scope", dir: "asc", kind: "text" }, { field: "createdAt", dir: "desc", kind: "date" });
+
+/** ?scope=mine | team | company | all (all = everything the actor may see). `summary` covers every goal that matches. */
+export async function listGoals(actor: SessionUser, opts: { scope?: string | null; ownerId?: string | null; cycleId?: string | null }, page: PageInput = {}) {
     if (opts.ownerId && opts.ownerId !== actor.id && !(await canActOnUser(actor, opts.ownerId))) throw new HttpError(403, "Forbidden");
     const base = { ...(opts.cycleId ? { cycleId: opts.cycleId } : {}) };
-    let where: object;
+    let where: Prisma.GoalWhereInput;
     if (opts.ownerId) where = { ownerId: opts.ownerId };
     else if (opts.scope === "mine") where = { ownerId: actor.id };
     else if (opts.scope === "company") where = { scope: "COMPANY" };
     else if (opts.scope === "team") where = { OR: [{ owner: { managerId: actor.id } }, { scope: "TEAM" }] };
     else where = isPeopleAdmin(actor) ? {} : { OR: [{ ownerId: actor.id }, { owner: { managerId: actor.id } }, { scope: { in: ["TEAM", "COMPANY"] } }] };
-    return prisma.goal.findMany({ where: { ...base, ...where }, include: GOAL_INCLUDE, orderBy: [{ scope: "asc" }, { createdAt: "desc" }] });
+    where = { ...base, ...where };
+    const [{ items, nextCursor }, byStatus, average] = await Promise.all([
+        byScope.page(page, q => prisma.goal.findMany({ where: { AND: [where, q.after] }, include: GOAL_INCLUDE, orderBy: q.orderBy, take: q.take })),
+        prisma.goal.groupBy({ by: ["status"], where, _count: { _all: true } }),
+        prisma.goal.aggregate({ where, _avg: { progress: true }, _count: { _all: true } }),
+    ]);
+    const count = (...statuses: string[]) => byStatus.filter(s => statuses.includes(s.status)).reduce((n, s) => n + s._count._all, 0);
+    return { items, nextCursor, summary: { total: average._count._all, completed: count("COMPLETED"), atRisk: count("AT_RISK", "OFF_TRACK"), averageProgress: Math.round(average._avg.progress ?? 0) } };
 }
+
+/** Company goals by title, for choosing the goal that another one supports. */
+export const companyGoals = () => prisma.goal.findMany({ where: { scope: "COMPANY" }, select: { id: true, title: true }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
 
 export type GoalInput = {
     title: string; description?: string | null; scope?: "INDIVIDUAL" | "TEAM" | "COMPANY"; ownerId?: string; cycleId?: string | null;
     parentId?: string | null; dueDate?: string | null; keyResults?: { title: string; unit?: string; startValue?: number; targetValue: number }[];
 };
 
+async function assertGoalLinks(input: { ownerId?: string; cycleId?: string | null; parentId?: string | null }) {
+    await assertPeople([input.ownerId]);
+    if (input.cycleId && !(await prisma.reviewCycle.count({ where: { id: input.cycleId } }))) throw new HttpError(400, "Review cycle not found.");
+    if (input.parentId && !(await prisma.goal.count({ where: { id: input.parentId } }))) throw new HttpError(400, "Parent goal not found.");
+}
+
 export async function createGoal(actor: SessionUser, input: GoalInput) {
     const ownerId = input.ownerId ?? actor.id;
     if (ownerId !== actor.id && !(await canActOnUser(actor, ownerId))) throw new HttpError(403, "You can set goals for yourself or your reports.");
     if (input.scope === "COMPANY" && !isPeopleAdmin(actor) && actor.role !== Role.PM) throw new HttpError(403, "Only managers can create company goals.");
+    await assertGoalLinks(input);
     const goal = await prisma.goal.create({
         data: {
             ownerId, title: input.title, description: input.description ?? null, scope: input.scope ?? "INDIVIDUAL",
@@ -72,6 +93,7 @@ async function loadEditableGoal(actor: SessionUser, id: string) {
 export async function updateGoal(actor: SessionUser, id: string, input: Partial<Pick<GoalInput, "title" | "description" | "dueDate" | "parentId">> & { status?: string; progress?: number }) {
     await loadEditableGoal(actor, id);
     if (input.parentId === id) throw new HttpError(400, "A goal cannot align to itself.");
+    await assertGoalLinks({ parentId: input.parentId });
     return prisma.goal.update({
         where: { id },
         data: {
@@ -141,18 +163,23 @@ export async function launchCycle(actor: SessionUser, id: string) {
         if (cycle.includeSelf) rows.push({ cycleId: id, revieweeId: p.id, reviewerId: p.id, kind: "SELF", organizationId: actor.organizationId });
         if (cycle.includeManager && p.managerId) rows.push({ cycleId: id, revieweeId: p.id, reviewerId: p.managerId, kind: "MANAGER", organizationId: actor.organizationId });
     }
-    await prisma.review.createMany({ data: rows, skipDuplicates: true });
-    await prisma.reviewCycle.update({ where: { id }, data: { status: "ACTIVE" } });
-    for (const reviewer of new Set(rows.map(r => r.reviewerId))) {
-        await notify(prisma, reviewer, `Reviews open: ${cycle.name}`, "You have performance reviews to write.", "task");
-    }
-    await audit(prisma, actor.id, "review_cycle.launched", "ReviewCycle", id, { reviews: rows.length });
+    await prisma.$transaction(async tx => {
+        const { count } = await tx.reviewCycle.updateMany({ where: { id, status: "DRAFT" }, data: { status: "ACTIVE" } });
+        if (count === 0) throw new HttpError(409, "This cycle has already been launched.");
+        await tx.review.createMany({ data: rows, skipDuplicates: true });
+        await tx.notification.createMany({ data: [...new Set(rows.map(r => r.reviewerId))].map(userId => ({ userId, title: `Reviews open: ${cycle.name}`, description: "You have performance reviews to write.", type: "task" })) });
+        await audit(tx, actor.id, "review_cycle.launched", "ReviewCycle", id, { reviews: rows.length });
+    });
     return { reviews: rows.length };
 }
 
 export async function closeCycle(actor: SessionUser, id: string) {
-    if (!isPeopleAdmin(actor)) throw new HttpError(403, "Forbidden");
-    return prisma.reviewCycle.update({ where: { id }, data: { status: "CLOSED" } });
+    if (!isPeopleAdmin(actor)) throw new HttpError(403, "Only HR or an admin can close review cycles.");
+    await prisma.$transaction(async tx => {
+        const { count } = await tx.reviewCycle.updateMany({ where: { id, status: "ACTIVE" }, data: { status: "CLOSED" } });
+        if (count === 0) throw new HttpError(409, "Only a running cycle can be closed.");
+        await audit(tx, actor.id, "review_cycle.closed", "ReviewCycle", id);
+    });
 }
 
 /** A reviewee (or HR) asks a colleague for a peer review in an active cycle that allows peers. */
@@ -161,13 +188,11 @@ export async function requestPeerReview(actor: SessionUser, cycleId: string, rev
     if (!cycle || cycle.status !== "ACTIVE" || !cycle.includePeer) throw new HttpError(400, "This cycle does not take peer reviews.");
     if (revieweeId !== actor.id && !(await canActOnUser(actor, revieweeId))) throw new HttpError(403, "Forbidden");
     if (reviewerId === revieweeId) throw new HttpError(400, "Choose someone else.");
-    const review = await prisma.review.upsert({
-        where: { cycleId_revieweeId_reviewerId_kind: { cycleId, revieweeId, reviewerId, kind: "PEER" } },
-        create: { cycleId, revieweeId, reviewerId, kind: "PEER" },
-        update: {},
-    });
+    await assertPeople([revieweeId, reviewerId]);
+    const { count } = await prisma.review.createMany({ data: [{ cycleId, revieweeId, reviewerId, kind: "PEER" }], skipDuplicates: true });
+    if (count === 0) throw new HttpError(409, "They have already been asked for this review.");
     await notify(prisma, reviewerId, "Peer review requested", `You were asked for a peer review in ${cycle.name}.`, "task");
-    return review;
+    return { ok: true };
 }
 
 const REVIEW_INCLUDE = { reviewee: PERSON, reviewer: PERSON, cycle: { select: { id: true, name: true, status: true, questions: true, endDate: true } } };
@@ -183,7 +208,9 @@ export async function myReviews(actor: SessionUser) {
 
 /** HR / managers: every review in a cycle they may see, with completion. */
 export async function cycleReviews(actor: SessionUser, cycleId: string) {
-    const where = isPeopleAdmin(actor) ? { cycleId } : { cycleId, OR: [{ reviewee: { managerId: actor.id } }, { reviewerId: actor.id }] };
+    // Nobody reads what peers wrote about them, HR included.
+    const hidden = { NOT: { kind: "PEER" as const, revieweeId: actor.id } };
+    const where = isPeopleAdmin(actor) ? { cycleId, ...hidden } : { cycleId, OR: [{ reviewee: { managerId: actor.id } }, { reviewerId: actor.id }], ...hidden };
     return prisma.review.findMany({ where, include: REVIEW_INCLUDE, orderBy: [{ reviewee: { name: "asc" } }, { kind: "asc" }] });
 }
 
@@ -192,11 +219,16 @@ export async function submitReview(actor: SessionUser, id: string, input: { rati
     if (!review) throw new HttpError(404, "Review not found.");
     if (review.reviewerId !== actor.id) throw new HttpError(403, "This review is assigned to someone else.");
     if (review.cycle.status !== "ACTIVE") throw new HttpError(409, "This cycle is not open.");
-    if (review.status === "SUBMITTED") throw new HttpError(409, "Already submitted.");
+    if (review.status === "SUBMITTED") throw new HttpError(409, "You have already submitted this review.");
     if (!(input.rating >= 1 && input.rating <= 5)) throw new HttpError(400, "Rating must be 1 to 5.");
-    const saved = await prisma.review.update({ where: { id }, data: { rating: input.rating, answers: input.answers, summary: input.summary ?? null, status: "SUBMITTED", submittedAt: new Date() } });
-    if (review.kind === "MANAGER") await notify(prisma, review.revieweeId, "Manager review shared", `Your ${review.cycle.name} review is available.`, "info");
-    return saved;
+    await prisma.$transaction(async tx => {
+        const { count } = await tx.review.updateMany({
+            where: { id, status: "PENDING", cycle: { status: "ACTIVE" } },
+            data: { rating: input.rating, answers: input.answers, summary: input.summary ?? null, status: "SUBMITTED", submittedAt: new Date() },
+        });
+        if (count === 0) throw new HttpError(409, "This review was already submitted, or the cycle has closed.");
+        if (review.kind === "MANAGER") await notify(tx, review.revieweeId, "Manager review shared", `Your ${review.cycle.name} review is available.`, "info");
+    });
 }
 
 // ---------- Feedback ----------
@@ -210,12 +242,17 @@ export async function giveFeedback(actor: SessionUser, input: { toId: string; bo
     return fb;
 }
 
+/** Everything, or only what was written to or from the actor. */
+export const FEEDBACK_VIEWS = ["all", "to", "from"] as const;
+
 /** Public praise wall plus feedback the actor sent, received, or can see as manager. */
-export function listFeedback(actor: SessionUser) {
-    return prisma.feedback.findMany({
-        where: isPeopleAdmin(actor) ? {} : { OR: [{ visibility: "PUBLIC" }, { fromId: actor.id }, { toId: actor.id }, { to: { managerId: actor.id } }] },
+export function listFeedback(actor: SessionUser, view: (typeof FEEDBACK_VIEWS)[number] = "all", page: PageInput = {}) {
+    const seen: Prisma.FeedbackWhereInput = isPeopleAdmin(actor) ? {} : { OR: [{ visibility: "PUBLIC" }, { fromId: actor.id }, { toId: actor.id }, { to: { managerId: actor.id } }] };
+    const chosen: Prisma.FeedbackWhereInput = { all: {}, to: { toId: actor.id }, from: { fromId: actor.id } }[view];
+    return newestFirst.page(page, q => prisma.feedback.findMany({
+        where: { AND: [seen, chosen, q.after] },
         include: { from: PERSON, to: PERSON },
-        orderBy: { createdAt: "desc" },
-        take: 200,
-    });
+        orderBy: q.orderBy,
+        take: q.take,
+    }));
 }

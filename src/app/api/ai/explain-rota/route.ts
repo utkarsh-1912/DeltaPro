@@ -1,28 +1,24 @@
 import { z } from "zod";
-import { format, parseISO } from "date-fns";
 import { HttpError, parseBody, route } from "@/lib/api";
-import { explainRotaInput } from "@/services/rota";
+import { formatDayRange, regionOf } from "@/lib/region";
+import { LIMITS, enforce } from "@/server/rate-limit";
+import { explainRotaInput } from "@/services/scheduling/events";
+import { getRota } from "@/services/scheduling/rotas";
+import { RULES } from "@/services/scheduling/engine";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const RULES = [
-    "Members with a fixed shift always get that shift.",
-    "Other members move forward through shifts in sequence order.",
-    "Nobody works two extreme shifts in a row.",
-    "A member stays on an extreme shift at most 1 period and a normal shift at most 2 periods in a row.",
-    "Each shift is filled up to its maximum team size; shifts below their minimum are topped up afterwards.",
-    "Members on leave at the start of the period are not assigned.",
-];
-
 const schema = z.object({ generationId: z.string() });
 
 /** Plain-language explanation of a generated rota using Gemini (Genkit). Needs GEMINI_API_KEY or GOOGLE_API_KEY. */
-export const POST = route(async ({ req }) => {
+export const POST = route(async ({ req, user, org }) => {
     if (!process.env.GEMINI_API_KEY && !process.env.GOOGLE_API_KEY && !process.env.GOOGLE_GENAI_API_KEY) {
         throw new HttpError(503, "AI explanations are off. Set GEMINI_API_KEY on the server to turn them on.");
     }
     const { generationId } = await parseBody(req, schema);
+    await getRota(user, generationId); // refuses teams and drafts this person may not see
+    await enforce([LIMITS.assistant, user.id]);
     const input = await explainRotaInput(generationId);
     if (!input) throw new HttpError(404, "Rota not found.");
     const { gen, previous, data, shifts } = input;
@@ -32,7 +28,7 @@ export const POST = route(async ({ req }) => {
     const { explainRotaFlow } = await import("@/ai/flows/explain-rota");
     return explainRotaFlow({
         team: data.team?.name ?? "Team",
-        period: `${format(parseISO(gen.startDate), "d MMM yyyy")} – ${format(parseISO(gen.endDate), "d MMM yyyy")}`,
+        period: formatDayRange(gen.startDate.slice(0, 10), gen.endDate.slice(0, 10), regionOf(org)),
         rules: RULES,
         shifts: shifts.map(s => ({ name: s.name, time: `${s.startTime}–${s.endTime}`, extreme: s.isExtreme, min: s.minTeam, max: s.maxTeam })),
         assignments: data.assignments.map(a => ({

@@ -1,5 +1,6 @@
-import { format, parseISO } from "date-fns";
 import { prisma } from "@/lib/prisma";
+import { localNow } from "@/lib/region";
+import { orgRegion } from "@/services/region";
 import { failure, http, networkFailure, readBody, skipped } from "../http";
 import type { Connector, ConnectorContext, DeliveryResult, DomainCommand } from "../types";
 
@@ -18,6 +19,7 @@ const SCOPES = "ZOHOPEOPLE.forms.ALL,ZOHOPEOPLE.leave.ALL,ZOHOPEOPLE.attendance.
 const domain = (dc: string | undefined) => (dc === "ca" ? "zohocloud.ca" : `zoho.${dc || "com"}`);
 const accountsUrl = (dc?: string) => `https://accounts.${domain(dc)}`;
 const peopleUrl = (dc?: string) => `https://people.${domain(dc)}`;
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const envClientId = () => process.env.ZOHO_CLIENT_ID;
 const envClientSecret = () => process.env.ZOHO_CLIENT_SECRET;
 
@@ -113,7 +115,8 @@ async function pushLeave(event: any, ctx: ConnectorContext): Promise<DeliveryRes
     const employee = await zohoEmployeeRef(event.data.user?.id, event.data.user?.email);
     if (!employee) return { ok: false, retryable: false, error: "Employee has no email or employee ID." };
 
-    const fmt = (d: string) => format(parseISO(d), "dd-MMM-yyyy");
+    // Zoho reads English month names whatever the account's language.
+    const fmt = (d: string) => `${d.slice(8, 10)}-${MONTHS[Number(d.slice(5, 7)) - 1]}-${d.slice(0, 4)}`;
     const inputData = {
         Employee_ID: employee,
         Leavetype: leaveTypeId,
@@ -138,7 +141,12 @@ async function pushAttendance(event: any, ctx: ConnectorContext): Promise<Delive
     if (!log.logoutTime) return skipped("Session still open.");
     const employee = await zohoEmployeeRef(event.data.user?.id, event.data.user?.email);
     if (!employee) return { ok: false, retryable: false, error: "Employee has no email or employee ID." };
-    const fmt = (d: string) => format(parseISO(d), "dd/MM/yyyy HH:mm:ss");
+    const { timezone } = await orgRegion();
+    const fmt = (iso: string) => {
+        const { day, minute } = localNow(timezone, new Date(iso));
+        const two = (n: number) => String(n).padStart(2, "0");
+        return `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)} ${two(Math.floor(minute / 60))}:${two(minute % 60)}:${two(new Date(iso).getUTCSeconds())}`;
+    };
     const params = new URLSearchParams({
         dateFormat: "dd/MM/yyyy HH:mm:ss",
         checkIn: fmt(log.loginTime),
@@ -154,10 +162,8 @@ async function pushAttendance(event: any, ctx: ConnectorContext): Promise<Delive
 export const zohoPeopleConnector: Connector = {
     provider: "zoho_people",
     name: "Zoho People",
-    category: "HR & payroll",
-    description: "Pull employees, managers and exits from Zoho People; push approved leave and completed attendance sessions back.",
     fields: [
-        { key: "dataCenter", label: "Zoho data centre", type: "select", scope: "config", required: true, default: "in", options: DATA_CENTRES },
+        { key: "dataCenter", label: "Zoho data centre", type: "select", scope: "config", required: true, default: "com", options: DATA_CENTRES },
         {
             key: "leaveTypeMap", label: "Leave type mapping", type: "textarea", scope: "config",
             placeholder: "CASUAL=413124000000645001\nSICK=413124000000645003\nEARNED=413124000000645005",
@@ -196,6 +202,13 @@ export const zohoPeopleConnector: Connector = {
         } catch (e) {
             return networkFailure(e, "Zoho People");
         }
+    },
+
+    async disconnect(ctx) {
+        // A pasted token belongs to the customer's own Zoho client and may be used elsewhere.
+        if (!ctx.credentials.refresh_token || ctx.credentials.clientId) return false;
+        const res = await http(`${accountsUrl(ctx.integration.config.dataCenter)}/oauth/v2/token/revoke?${new URLSearchParams({ token: ctx.credentials.refresh_token })}`, { method: "POST" });
+        return res.ok;
     },
 
     async pullSync(ctx) {

@@ -1,8 +1,10 @@
 import { rootPrisma as prisma } from "@/lib/prisma";
+import { alert } from "@/lib/log";
 import { runAsSystem, runWithTenant } from "@/server/context";
 import { connectorFeature, hasFeature } from "@/server/plans";
 import { buildContext } from "./context";
 import { toDomainEvent, type DomainEvent } from "./events";
+import { reconcileInstalls } from "./plugins/installs";
 import { getConnector, subscribes } from "./registry";
 import type { DeliveryResult } from "./types";
 
@@ -14,6 +16,7 @@ const STUCK_AFTER_MS = 10 * 60_000;
 
 /** Claim new outbox events and create one Delivery per subscribed, enabled integration. */
 export async function fanOutEvents(limit = 100): Promise<number> {
+    await reconcileInstalls();
     const claimed = await prisma.$queryRaw<{ id: string; type: string; payload: any; organizationId: string | null }[]>`
         UPDATE "OutboxEvent" SET status = 'DISPATCHING'
         WHERE id IN (
@@ -56,7 +59,7 @@ export async function runDelivery(deliveryId: string): Promise<DeliveryResult> {
     if (!connector?.handle) {
         result = { ok: false, retryable: false, error: `No outbound handler for ${delivery.integration.provider}` };
     } else if (!delivery.integration.enabled) {
-        result = { ok: false, retryable: false, error: "Integration is disabled" };
+        result = { ok: false, retryable: false, error: "The plugin is paused. Resume it, then retry." };
     } else {
         try {
             const event: DomainEvent = toDomainEvent(delivery.event);
@@ -69,14 +72,15 @@ export async function runDelivery(deliveryId: string): Promise<DeliveryResult> {
     }
 
     if (result.ok) {
-        await prisma.delivery.update({
+        // updateMany: the plugin may have been removed meanwhile, and its deliveries with it.
+        await prisma.delivery.updateMany({
             where: { id: delivery.id },
             data: { status: "DONE", lastError: result.skipped ? `Skipped: ${result.note ?? ""}` : result.note ?? null },
         });
     } else {
         const exhausted = !result.retryable || delivery.attempts >= MAX_ATTEMPTS;
         const delay = result.retryAfterMs ?? BACKOFF_MS[Math.min(delivery.attempts - 1, BACKOFF_MS.length - 1)] ?? BACKOFF_MS[0];
-        await prisma.delivery.update({
+        await prisma.delivery.updateMany({
             where: { id: delivery.id },
             data: {
                 status: exhausted ? "DEAD" : "FAILED",
@@ -84,6 +88,7 @@ export async function runDelivery(deliveryId: string): Promise<DeliveryResult> {
                 nextRunAt: new Date(Date.now() + delay),
             },
         });
+        if (exhausted && delivery.integration.enabled) await alert(`Delivery ${delivery.id} to ${delivery.integration.provider} gave up after ${delivery.attempts} attempt(s). Retry it from Integrations.`);
     }
     return result;
 }

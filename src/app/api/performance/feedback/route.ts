@@ -1,10 +1,15 @@
 import { z } from "zod";
 import { parseBody, route } from "@/lib/api";
-import { giveFeedback, listFeedback } from "@/services/performance";
+import { pageInput } from "@/lib/paging";
+import { FEEDBACK_VIEWS, giveFeedback, listFeedback } from "@/services/performance";
 
 export const dynamic = "force-dynamic";
 
-export const GET = route(async ({ user }) => listFeedback(user), { feature: "performance" });
+/** ?view=all (default), to (me) or from (me) &cursor &limit */
+export const GET = route(async ({ req, user }) => {
+    const view = z.enum(FEEDBACK_VIEWS).parse(new URL(req.url).searchParams.get("view") ?? "all");
+    return listFeedback(user, view, pageInput(req.url));
+}, { feature: "performance" });
 
 const schema = z.object({
     toId: z.string(),

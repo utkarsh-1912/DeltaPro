@@ -10,8 +10,9 @@ const schema = z.object({
     name: z.string().trim().min(1).max(120).optional(),
     category: z.enum(ASSET_CATEGORIES).optional(),
     serialNumber: z.string().trim().max(80).nullable().optional(),
-    purchaseDate: z.string().nullable().optional(),
+    purchaseDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
     cost: z.number().nonnegative().nullable().optional(),
+    currency: z.string().length(3).toUpperCase().nullable().optional(),
     notes: z.string().max(1000).nullable().optional(),
     status: z.enum(["AVAILABLE", "IN_REPAIR", "RETIRED"]).optional(),
 });

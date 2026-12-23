@@ -1,4 +1,7 @@
 import { prisma } from "@/lib/prisma";
+import { log } from "@/lib/log";
+import { orgRegion } from "@/services/region";
+import { currentOrgId } from "@/server/context";
 import { decryptJson } from "../crypto";
 import { describe, type Message } from "../format";
 import { failure, http, networkFailure, skipped } from "../http";
@@ -49,12 +52,15 @@ async function send(cfg: EmailConfig, email: Email): Promise<DeliveryResult> {
     }
 }
 
+/** Is a sender configured for the whole platform, independent of any organization? */
+export const platformEmailReady = () => !!(process.env.RESEND_API_KEY && process.env.EMAIL_FROM);
+
 /**
- * Send a transactional email (password reset, invites) through the first enabled email
- * integration, or RESEND_API_KEY + EMAIL_FROM from the environment. Logs in development.
+ * Sends one account email. Uses the current organization's email connector, else the platform sender.
+ * Without an organization in context only the platform sender is used, never some other company's.
  */
-export async function sendDirectEmail(to: string, subject: string, text: string, link?: string): Promise<boolean> {
-    const integration = await prisma.integration.findFirst({ where: { provider: "email", enabled: true }, orderBy: { createdAt: "asc" } });
+export async function sendDirectEmail(to: string, subject: string, text: string, link?: string, opts: { platform?: boolean } = {}): Promise<boolean> {
+    const integration = opts.platform || !currentOrgId() ? null : await prisma.integration.findFirst({ where: { provider: "email", enabled: true }, orderBy: { createdAt: "asc" } });
     let cfg: EmailConfig | null = null;
     if (integration) {
         const c = integration.config as any;
@@ -64,19 +70,20 @@ export async function sendDirectEmail(to: string, subject: string, text: string,
     }
     const content = render({ title: subject, text, link: link ?? "", facts: [], recipients: [to] });
     if (!cfg?.apiKey || !cfg.from) {
-        console.info(`[email:dev] To ${to}: ${subject}\n${text}${link ? `\n${link}` : ""}`);
+        // Never the address, text or link: anyone reading the logs could take over the account.
+        log.error("email.not_sent", "No sender is set up. Set RESEND_API_KEY and EMAIL_FROM.", { subject });
+        // Without a sender, a developer still needs the link from sign-up and reset emails.
+        if (process.env.NODE_ENV === "development") log.info("email.preview", { subject, text, link });
         return false;
     }
     const result = await send(cfg, { to: [to], ...content });
-    if (!result.ok) console.error("[email] send failed", result.error);
+    if (!result.ok) log.error("email.send_failed", result.error, { subject });
     return result.ok;
 }
 
 export const emailConnector: Connector = {
     provider: "email",
     name: "Email",
-    category: "Messaging",
-    description: "Email approvers, requesters and assignees through Resend or SendGrid. Also used for password reset emails.",
     fields: [
         { key: "provider", label: "Provider", type: "select", scope: "config", required: true, default: "resend", options: [{ value: "resend", label: "Resend" }, { value: "sendgrid", label: "SendGrid" }] },
         { key: "from", label: "From address", type: "text", scope: "config", required: true, placeholder: "DeltaPro <noreply@yourcompany.com>" },
@@ -90,7 +97,7 @@ export const emailConnector: Connector = {
         "rota.published", "task.created", "task.commented", "user.created",
     ],
     async handle(event, ctx) {
-        const msg = describe(event, ctx.baseUrl);
+        const msg = describe(event, ctx.baseUrl, await orgRegion());
         const extra = String(ctx.integration.config.extraRecipients || "").split(",").map(s => s.trim()).filter(Boolean);
         const to = Array.from(new Set([...msg.recipients, ...extra]));
         if (to.length === 0) return skipped("No recipients for this event.");

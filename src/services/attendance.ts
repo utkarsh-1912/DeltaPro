@@ -3,15 +3,47 @@ import { prisma } from "@/lib/prisma";
 import { audit, notify, type Db } from "@/lib/activity";
 import { HttpError, assertCanApproveFor, isPeopleAdmin, type SessionUser } from "@/lib/api";
 import { emitEvent, scheduleDispatch, type EventType } from "@/integrations/events";
-import { approversFor, haversineMeters, managerOf, person } from "./shared";
+import { formatMoment, localNow, type Region } from "@/lib/region";
+import { requireOrgId } from "@/server/context";
+import { regionForUser } from "./region";
+import { addDay } from "./scheduling/guard";
+import { approversFor, haversineMeters, managerOf, parseDay, person } from "./shared";
 
-const HOUR = 3600 * 1000;
-const REGULARIZED_DAY_HOURS = 9;
+const MINUTE = 60 * 1000;
+const HOUR = 60 * MINUTE;
 export const REGULARIZATION_TYPES = ["CLOCK_IN", "CLOCK_OUT", "FULL_DAY"] as const;
+type RegularizationType = (typeof REGULARIZATION_TYPES)[number];
+const CORRECTION: Record<string, string> = { CLOCK_IN: "clock-in", CLOCK_OUT: "clock-out", FULL_DAY: "full day" };
+
+/** The instant a clock in `timezone` shows this day and minute. Right on both sides of a clock change. */
+export function zonedInstant(day: string, minute: number, timezone: string): Date {
+    const wall = Date.parse(`${day}T00:00:00Z`) + minute * MINUTE;
+    const offset = (at: number) => {
+        const local = localNow(timezone, new Date(at));
+        return Date.parse(`${local.day}T00:00:00Z`) + local.minute * MINUTE - Math.floor(at / MINUTE) * MINUTE;
+    };
+    const guess = wall - offset(wall);
+    return new Date(wall - offset(guess));
+}
+
+/** Contracted minutes on one working day. */
+export const dailyMinutes = (r: Pick<Region, "weeklyHours" | "workDays">) => (r.workDays.length ? Math.round((r.weeklyHours * 60) / r.workDays.length) : 0);
+
+/** Changes to one person's sessions happen one at a time, so a double click can't open two. Held until the transaction ends. */
+const lockSessions = (tx: Db, userId: string) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`attendance:${userId}`}))`;
 
 export async function getAttendanceSettings(db: Db = prisma): Promise<AttendanceSettings> {
     const existing = await db.attendanceSettings.findFirst();
-    return existing ?? db.attendanceSettings.create({ data: {} });
+    return existing ?? db.attendanceSettings.upsert({ where: { organizationId: requireOrgId() }, create: {}, update: {} });
+}
+
+/** The area this person clocks in from: their location's office, or else the organization's. Null when the check is off. */
+async function geofenceOf(s: AttendanceSettings, userId: string) {
+    if (!s.geofencingEnabled) return null;
+    const own = await prisma.location.findFirst({ where: { officeLat: { not: null }, people: { some: { userId } } }, select: { officeLat: true, officeLng: true, allowedRadius: true } });
+    if (own && own.officeLat !== null && own.officeLng !== null) return { lat: own.officeLat, lng: own.officeLng, radius: own.allowedRadius };
+    if (s.officeLat === null || s.officeLng === null) throw new HttpError(409, "The office location isn't set, so office clock-ins can't be checked. Ask HR or an admin to set it for your location or in the attendance settings.");
+    return { lat: s.officeLat, lng: s.officeLng, radius: s.allowedRadius };
 }
 
 type Person = Pick<User, "id" | "name" | "email">;
@@ -45,31 +77,33 @@ export async function clockIn(actor: SessionUser, input: Coordinates & { isWfh?:
     const settings = await getAttendanceSettings();
     const isWfh = !!input.isWfh;
     let distanceMeters: number | null = null;
+    const fence = isWfh ? null : await geofenceOf(settings, actor.id);
 
-    if (isWfh) {
-        if (!settings.wfhAllowed) throw new HttpError(403, "Work from home is turned off. Clock in from the office.");
-    } else if (settings.geofencingEnabled) {
-        if (input.latitude == null || input.longitude == null) throw new HttpError(400, "Location is required to clock in at the office. Allow location access and try again.");
+    if (isWfh && !settings.wfhAllowed) throw new HttpError(403, "Remote work is turned off. Clock in from the office.");
+    if (fence) {
+        if (input.latitude == null || input.longitude == null) throw new HttpError(400, "Your location is needed to clock in at the office. Allow location access in your browser and try again.");
         if (input.accuracy != null && input.accuracy > settings.maxAccuracyMeters) {
-            throw new HttpError(422, `Your location is only accurate to ${Math.round(input.accuracy)} m (limit ${settings.maxAccuracyMeters} m). Move near a window or retry.`);
+            throw new HttpError(422, `Your location is only accurate to ${Math.round(input.accuracy)} m (limit ${settings.maxAccuracyMeters} m). Move near a window and try again.`);
         }
-        distanceMeters = haversineMeters(input.latitude, input.longitude, settings.officeLat, settings.officeLng);
-        if (distanceMeters > settings.allowedRadius) {
-            throw new HttpError(422, `You are ${Math.round(distanceMeters)} m from the office; the limit is ${settings.allowedRadius} m. Switch to WFH or move closer.`);
+        distanceMeters = haversineMeters(input.latitude, input.longitude, fence.lat, fence.lng);
+        if (distanceMeters > fence.radius) {
+            throw new HttpError(422, `You are ${Math.round(distanceMeters)} m from the office and the limit is ${fence.radius} m. Move closer${settings.wfhAllowed ? ", or clock in as remote" : ""}.`);
         }
     }
 
     const log = await prisma.$transaction(async tx => {
+        await lockSessions(tx, actor.id);
         const open = await tx.attendanceLog.findFirst({ where: { userId: actor.id, logoutTime: null } });
         if (open) throw new HttpError(409, "You are already clocked in. Clock out first.");
         const created = await tx.attendanceLog.create({
             data: {
                 userId: actor.id,
                 loginTime: new Date(),
-                loginLocation: isWfh ? "Remote / Home" : "Corporate Office",
-                latitude: input.latitude ?? null,
-                longitude: input.longitude ?? null,
-                accuracy: input.accuracy ?? null,
+                loginLocation: isWfh ? "Remote" : "Office",
+                // Coordinates are kept only when they were needed to check the office.
+                latitude: fence ? input.latitude : null,
+                longitude: fence ? input.longitude : null,
+                accuracy: fence ? input.accuracy : null,
                 distanceMeters,
                 isWfh,
                 status: "LOGGED_IN",
@@ -90,13 +124,16 @@ export async function clockOut(actor: SessionUser, logId: string, input: Coordin
     if (log.userId !== actor.id && !isPeopleAdmin(actor)) throw new HttpError(403, "You can only clock out your own session.");
     if (log.logoutTime) throw new HttpError(409, "This session is already closed.");
 
+    const settings = await getAttendanceSettings();
+    const located = !log.isWfh && settings.geofencingEnabled;
     let auto = false;
     if (input.reason === "OUT_OF_RANGE") {
-        const settings = await getAttendanceSettings();
-        if (log.isWfh || !settings.geofencingEnabled || !settings.autoLogoutOutOfRange) throw new HttpError(400, "Automatic clock-out does not apply to this session.");
+        const fence = located && settings.autoLogoutOutOfRange ? await geofenceOf(settings, log.userId) : null;
+        if (!fence) throw new HttpError(400, "Automatic clock-out does not apply to this session.");
         if (input.latitude == null || input.longitude == null) throw new HttpError(400, "Location is required.");
-        const dist = haversineMeters(input.latitude, input.longitude, settings.officeLat, settings.officeLng);
-        if (dist <= settings.allowedRadius) throw new HttpError(409, "You are still inside the office radius.");
+        const dist = haversineMeters(input.latitude, input.longitude, fence.lat, fence.lng);
+        // A vague fix could be wrong by its accuracy, so it only counts when the person is outside for certain.
+        if (dist - (input.accuracy ?? 0) <= fence.radius) throw new HttpError(409, "You are still inside the office radius.");
         auto = true;
     }
 
@@ -105,9 +142,9 @@ export async function clockOut(actor: SessionUser, logId: string, input: Coordin
             where: { id: log.id, logoutTime: null },
             data: {
                 logoutTime: new Date(),
-                logoutLocation: log.isWfh ? "Remote / Home" : auto ? "Left office radius" : "Corporate Office",
-                logoutLatitude: input.latitude ?? null,
-                logoutLongitude: input.longitude ?? null,
+                logoutLocation: log.isWfh ? "Remote" : auto ? "Left office radius" : "Office",
+                logoutLatitude: located ? input.latitude : null,
+                logoutLongitude: located ? input.longitude : null,
                 status: auto ? "AUTO_LOGOUT" : "LOGGED_OUT",
                 autoLogoutReason: auto ? "OUT_OF_RANGE" : null,
             },
@@ -132,6 +169,7 @@ export async function autoLogoutStale(now = new Date()) {
     });
     let closed = 0;
     for (const log of stale) {
+        const region = await regionForUser(log.userId);
         await prisma.$transaction(async tx => {
             const changed = await tx.attendanceLog.updateMany({
                 where: { id: log.id, logoutTime: null },
@@ -146,7 +184,7 @@ export async function autoLogoutStale(now = new Date()) {
             closed++;
             const fresh = await tx.attendanceLog.findUniqueOrThrow({ where: { id: log.id } });
             await emitLog(tx, "attendance.auto_logged_out", fresh, log.user, null, { maxHours: settings.autoLogoutHours });
-            await notify(tx, log.userId, "Clocked out automatically", `Your session from ${log.loginTime.toISOString().slice(0, 16).replace("T", " ")} UTC ran past ${settings.autoLogoutHours} hours. Submit a correction if needed.`, "alert");
+            await notify(tx, log.userId, "Clocked out automatically", `Your session from ${formatMoment(log.loginTime, region)} ran past ${settings.autoLogoutHours} hours. If the end time is wrong, ask for a correction.`, "alert");
         });
     }
     if (closed) scheduleDispatch();
@@ -158,6 +196,7 @@ export async function recordPunch(userId: string, at: Date, direction: "IN" | "O
     if (Number.isNaN(at.getTime())) throw new HttpError(400, "Invalid timestamp");
     const user = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { id: true, name: true, email: true } });
     return prisma.$transaction(async tx => {
+        await lockSessions(tx, userId);
         const open = await tx.attendanceLog.findFirst({ where: { userId, logoutTime: null }, orderBy: { loginTime: "desc" } });
         const dir = direction === "AUTO" ? (open ? "OUT" : "IN") : direction;
         if (dir === "IN") {
@@ -179,23 +218,34 @@ export async function recordPunch(userId: string, at: Date, direction: "IN" | "O
     });
 }
 
-// ---------- Regularisation ----------
+// ---------- Corrections ----------
 
-export async function createRegularization(actor: SessionUser, input: { type: string; date: string; reason: string }) {
-    if (!REGULARIZATION_TYPES.includes(input.type as any)) throw new HttpError(400, `Type must be one of ${REGULARIZATION_TYPES.join(", ")}.`);
-    const date = new Date(input.date);
-    if (Number.isNaN(date.getTime())) throw new HttpError(400, "Invalid date.");
-    if (date.getTime() > Date.now()) throw new HttpError(400, "You can only correct past attendance.");
-    if (!input.reason || input.reason.trim().length < 3) throw new HttpError(400, "Give a reason for the correction.");
+/** The person's local day around an instant, as a range of instants. */
+function localDayRange(at: Date, timezone: string) {
+    const { day } = localNow(timezone, at);
+    return { gte: zonedInstant(day, 0, timezone), lt: zonedInstant(addDay(day, 1), 0, timezone) };
+}
 
-    const dayStart = new Date(date.getTime() - 12 * HOUR);
-    const dayEnd = new Date(date.getTime() + 12 * HOUR);
+/** `date` and `time` are what the person's own clock showed. For a full day, `time` is when they started. */
+export async function createRegularization(actor: SessionUser, input: { type: RegularizationType; date: string; time: string; reason: string }) {
+    if (!REGULARIZATION_TYPES.includes(input.type)) throw new HttpError(400, `Type must be one of ${REGULARIZATION_TYPES.join(", ")}.`);
+    const clock = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(input.time);
+    parseDay(input.date);
+    if (!clock) throw new HttpError(400, "Enter the time as hours and minutes, like 09:00.");
+    if (input.reason.trim().length < 3) throw new HttpError(400, "Give a reason for the correction.");
+    const region = await regionForUser(actor.id);
+    const at = zonedInstant(input.date, Number(clock[1]) * 60 + Number(clock[2]), region.timezone);
+    const end = input.type === "FULL_DAY" ? at.getTime() + dailyMinutes(region) * MINUTE : at.getTime();
+    if (end > Date.now()) throw new HttpError(400, input.type === "FULL_DAY" ? "That working day hasn't finished yet." : "You can only correct a time that has passed.");
 
     const created = await prisma.$transaction(async tx => {
-        const dup = await tx.attendanceRequest.findFirst({ where: { userId: actor.id, status: "PENDING", type: input.type, date: { gte: dayStart, lte: dayEnd } } });
-        if (dup) throw new HttpError(409, "You already have a pending correction for this date.");
+        await lockSessions(tx, actor.id);
+        const day = localDayRange(at, region.timezone);
+        const dup = await tx.attendanceRequest.findFirst({ where: { userId: actor.id, status: "PENDING", type: input.type, date: day } });
+        if (dup) throw new HttpError(409, "You already have a pending correction like this for that day.");
+        if (input.type === "FULL_DAY") await assertNoSessions(tx, actor.id, day);
         const req = await tx.attendanceRequest.create({
-            data: { userId: actor.id, type: input.type, date, reason: input.reason.trim() },
+            data: { userId: actor.id, type: input.type, date: at, reason: input.reason.trim() },
             include: { user: { select: { id: true, name: true, email: true } } },
         });
         const managers = await approversFor(actor.id, tx);
@@ -205,7 +255,7 @@ export async function createRegularization(actor: SessionUser, input: { type: st
             actor,
             data: { request: { id: req.id, type: req.type, date: req.date.toISOString(), reason: req.reason, status: req.status }, user: person(req.user), managers },
         });
-        for (const m of managers) await notify(tx, m.id, "Attendance correction", `${req.user.name ?? req.user.email} asked to correct ${req.type.toLowerCase().replace("_", " ")}.`, "alert");
+        for (const m of managers) await notify(tx, m.id, "Attendance correction", `${req.user.name ?? req.user.email} asked for a ${CORRECTION[req.type]} correction.`, "alert");
         return req;
     });
     scheduleDispatch();
@@ -221,7 +271,7 @@ export async function decideRegularization(actor: SessionUser, id: string, statu
 
     const updated = await prisma.$transaction(async tx => {
         const changed = await tx.attendanceRequest.updateMany({ where: { id, status: "PENDING" }, data: { status, approverId: actor.id } });
-        if (changed.count === 0) throw new HttpError(409, "This request was changed by someone else.");
+        if (changed.count === 0) throw new HttpError(409, "Someone else has already decided this request.");
 
         if (status === "APPROVED") await applyRegularization(tx, req.userId, req.type, req.date);
 
@@ -234,32 +284,51 @@ export async function decideRegularization(actor: SessionUser, id: string, statu
             data: { request: { id, type: fresh.type, date: fresh.date.toISOString(), reason: fresh.reason, status }, user: person(req.user), approver: person(fresh.approver) },
         });
         await audit(tx, actor.id, `attendance.regularization_${status.toLowerCase()}`, "AttendanceRequest", id);
-        await notify(tx, req.userId, `Attendance correction ${status.toLowerCase()}`, `Your ${req.type.toLowerCase().replace("_", " ")} correction was ${status.toLowerCase()}.`, status === "APPROVED" ? "success" : "alert");
+        await notify(tx, req.userId, `Attendance correction ${status.toLowerCase()}`, `Your ${CORRECTION[req.type]} correction was ${status.toLowerCase()}.`, status === "APPROVED" ? "success" : "alert");
         return fresh;
     });
     scheduleDispatch();
     return updated;
 }
 
+async function assertNoSessions(tx: Db, userId: string, day: { gte: Date; lt: Date }) {
+    if (await tx.attendanceLog.findFirst({ where: { userId, loginTime: day }, select: { id: true } })) {
+        throw new HttpError(409, "There are already hours on that day. Correct the clock-in or clock-out instead.");
+    }
+}
+
 /** Turn an approved correction into attendance log changes. */
 async function applyRegularization(tx: Db, userId: string, type: string, at: Date) {
-    const dayStart = new Date(at.getTime() - 12 * HOUR);
-    const dayEnd = new Date(at.getTime() + 12 * HOUR);
-    const sameDay = await tx.attendanceLog.findMany({ where: { userId, loginTime: { gte: dayStart, lte: dayEnd } }, orderBy: { loginTime: "asc" } });
-    const base = { userId, loginLocation: "Regularization", source: "REGULARIZATION", status: "LOGGED_OUT" };
+    await lockSessions(tx, userId);
+    const region = await regionForUser(userId, tx);
+    const day = localDayRange(at, region.timezone);
+    const length = dailyMinutes(region) * MINUTE;
+    const base = { userId, loginLocation: "Correction", source: "REGULARIZATION", status: "LOGGED_OUT" };
 
     if (type === "FULL_DAY") {
-        await tx.attendanceLog.create({ data: { ...base, loginTime: at, logoutTime: new Date(at.getTime() + REGULARIZED_DAY_HOURS * HOUR) } });
+        await assertNoSessions(tx, userId, day);
+        await tx.attendanceLog.create({ data: { ...base, loginTime: at, logoutTime: new Date(at.getTime() + length) } });
     } else if (type === "CLOCK_IN") {
-        const first = sameDay[0];
+        const first = await tx.attendanceLog.findFirst({ where: { userId, loginTime: day }, orderBy: { loginTime: "asc" } });
+        if (first?.logoutTime && first.logoutTime <= at) throw new HttpError(409, "The corrected clock-in is after that day's first clock-out. Reject it and ask for a new time.");
         if (first) await tx.attendanceLog.update({ where: { id: first.id }, data: { loginTime: at } });
-        else await tx.attendanceLog.create({ data: { ...base, loginTime: at, logoutTime: new Date(at.getTime() + REGULARIZED_DAY_HOURS * HOUR) } });
+        else await tx.attendanceLog.create({ data: { ...base, loginTime: at, logoutTime: new Date(Math.min(at.getTime() + length, Date.now())) } });
     } else if (type === "CLOCK_OUT") {
-        const last = sameDay[sameDay.length - 1];
-        if (last && last.loginTime < at) {
-            await tx.attendanceLog.update({ where: { id: last.id }, data: { logoutTime: at, status: "LOGGED_OUT", autoLogoutReason: null } });
-        } else {
-            await tx.attendanceLog.create({ data: { ...base, loginTime: new Date(at.getTime() - REGULARIZED_DAY_HOURS * HOUR), logoutTime: at } });
+        // A session from the evening before counts if it is open, was closed automatically, or ended on this day.
+        const last = await tx.attendanceLog.findFirst({
+            where: {
+                userId,
+                loginTime: { gte: new Date(at.getTime() - 24 * HOUR), lt: at },
+                OR: [{ loginTime: day }, { logoutTime: null }, { status: "AUTO_LOGOUT" }, { logoutTime: { gte: day.gte } }],
+            },
+            orderBy: { loginTime: "desc" },
+        });
+        if (last) await tx.attendanceLog.update({ where: { id: last.id }, data: { logoutTime: at, status: "LOGGED_OUT", autoLogoutReason: null } });
+        else {
+            // Starts one working day earlier, or when the session before it ended, so no time is counted twice.
+            const start = new Date(at.getTime() - length);
+            const before = await tx.attendanceLog.findFirst({ where: { userId, logoutTime: { gt: start, lte: at } }, orderBy: { logoutTime: "desc" } });
+            await tx.attendanceLog.create({ data: { ...base, loginTime: before?.logoutTime ?? start, logoutTime: at } });
         }
     }
 }

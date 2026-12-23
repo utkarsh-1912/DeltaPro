@@ -1,272 +1,87 @@
 "use client";
 
-import { useState } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
+import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { Button } from "@/components/ui/button";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
-import { useToast } from "@/hooks/use-toast";
-import { signIn } from "next-auth/react";
-import { ArrowLeft, Eye, EyeOff, CalendarCheck } from "lucide-react";
-import { motion } from "framer-motion";
+import { ArrowLeft, ChevronRight, Loader2, MailCheck } from "lucide-react";
 import { AuthPanel } from "@/components/auth-panel";
-
-const signupSchema = z
-  .object({
-    name: z.string().min(2, "Name must be at least 2 characters."),
-    company: z.string().max(100).optional(),
-    email: z.string().email("Invalid email address."),
-    password: z.string().min(8, "Password must be at least 8 characters."),
-    confirmPassword: z.string(),
-  })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: "Passwords don't match.",
-    path: ["confirmPassword"],
-  });
+import { FieldLabel } from "@/components/page";
+import { CountryField, CurrencyField, LocaleField, TimezoneField } from "@/components/people-settings/region-fields";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { api } from "@/components/use-api";
+import { countryInfo } from "@/lib/region";
 
 export default function SignupPage() {
-  const router = useRouter();
-  const { toast } = useToast();
-  const [isLoading, setIsLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-
-  const form = useForm<z.infer<typeof signupSchema>>({
-    resolver: zodResolver(signupSchema),
-    defaultValues: {
-      name: "",
-      company: "",
-      email: "",
-      password: "",
-      confirmPassword: "",
-    },
-  });
-
-  const onSubmit = async (values: z.infer<typeof signupSchema>) => {
-    setIsLoading(true);
+  const [f, setF] = React.useState({ name: "", email: "", company: "", country: "", currency: "", timezone: "", locale: "" });
+  const [sentTo, setSentTo] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [sending, setSending] = React.useState(false);
+  const set = (key: keyof typeof f) => (value: string) => setF(p => ({ ...p, [key]: value }));
+  const pick = (country: string) => {
+    const c = countryInfo(country);
+    if (c) setF(p => ({ ...p, country, currency: c.currency, timezone: c.timezone, locale: c.locale }));
+  };
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSending(true);
+    setError(null);
+    const { name, email, company, ...region } = f;
     try {
-      const register = await fetch("/api/auth/register", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: values.name, company: values.company || undefined, email: values.email, password: values.password }),
-      });
-      if (!register.ok) {
-        const data = await register.json().catch(() => ({}));
-        toast({
-          variant: "destructive",
-          title: "Signup Failed",
-          description: data.error || "Could not create the account. Please try again.",
-        });
-        return;
-      }
-
-      const result = await signIn('credentials', {
-        redirect: false,
-        email: values.email,
-        password: values.password,
-      });
-
-      if (result?.error) {
-        toast({
-          variant: "destructive",
-          title: "Account created",
-          description: "Your account exists but sign-in failed. Try signing in from the login page.",
-        });
-        router.push("/login");
-      } else {
-        const created = await register.json().catch(() => null);
-        toast({
-          title: "Account Created",
-          description: created?.organization
-            ? created.organization.created
-              ? `${created.organization.name} is ready. You're its first admin.`
-              : `You joined ${created.organization.name}.`
-            : "You have been successfully signed up.",
-        });
-        router.push("/dashboard");
-      }
-    } catch (error) {
-      console.error("Signup Error:", error);
-      toast({
-        variant: "destructive",
-        title: "Signup Failed",
-        description: "An unexpected error occurred. Please try again.",
-      });
+      await api("/api/auth/register", { method: "POST", json: { name, email, company, region } });
+      setSentTo(email);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The link wasn’t sent. Try again.");
     } finally {
-      setIsLoading(false);
+      setSending(false);
     }
   };
-
   return (
-    <div className="min-h-screen flex w-full bg-background relative overflow-hidden">
-
-      <AuthPanel title="Start running people operations properly." body="Create your account. Your administrator can connect SSO, Slack, calendars and your HR system later." />
-
-      <div className="flex-1 flex flex-col justify-center items-center p-6 sm:p-12 relative z-10 w-full max-w-md lg:max-w-none mx-auto lg:mx-0">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.2 }}
-          className="w-full max-w-sm"
-        >
-          <Link href="/" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-primary transition-colors mb-8">
-            <ArrowLeft className="h-4 w-4" />
-            Back to Home
-          </Link>
-
-          <div className="mb-8">
-            <h2 className="page-title mb-3">Create an account</h2>
-            <p className="text-muted-foreground">Enter your information to get started.</p>
-          </div>
-
-          <Form {...form}>
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-              <FormField
-                control={form.control}
-                name="name"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="text-foreground">Full Name</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder="John Doe"
-                        className="bg-background/50 border-input/60 focus:bg-background transition-colors"
-                        {...field}
-                        disabled={isLoading}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
+    <div className="flex min-h-screen w-full">
+      <AuthPanel title="Run people operations in every country you work in." body="Set up your company now. You can add locations, single sign-on and your other tools later." />
+      <div className="flex flex-1 flex-col items-center justify-center p-6 sm:p-10">
+        <div className="w-full max-w-sm">
+          <Link href="/" className="mb-6 inline-flex items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground"><ArrowLeft aria-hidden className="h-3.5 w-3.5" /> Home</Link>
+          {sentTo ? (
+            <div role="status">
+              <span aria-hidden className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent text-accent-foreground"><MailCheck className="h-5 w-5" /></span>
+              <h1 className="page-title mt-5">Check your email</h1>
+              <p className="mt-1.5 text-muted-foreground">We sent a link to <span className="break-all font-medium text-foreground">{sentTo}</span>. Open it to confirm the address and choose a password. It works for 24 hours.</p>
+              <Button variant="outline" className="mt-5" onClick={() => setSentTo(null)}>Change my details</Button>
+            </div>
+          ) : (
+            <>
+              <h1 className="page-title">Create your company</h1>
+              <p className="mt-1.5 text-muted-foreground">We’ll email you a link to confirm your address.</p>
+              <form onSubmit={submit} className="mt-6 space-y-4">
+                <div className="space-y-1.5"><FieldLabel htmlFor="su-name">Your name</FieldLabel><Input id="su-name" autoComplete="name" required maxLength={100} value={f.name} onChange={e => set("name")(e.target.value)} /></div>
+                <div className="space-y-1.5"><FieldLabel htmlFor="su-email">Work email</FieldLabel><Input id="su-email" type="email" autoComplete="email" required maxLength={254} value={f.email} onChange={e => set("email")(e.target.value)} /></div>
+                <div className="space-y-1.5">
+                  <FieldLabel htmlFor="su-company">Company name</FieldLabel>
+                  <Input id="su-company" autoComplete="organization" required minLength={2} maxLength={100} value={f.company} onChange={e => set("company")(e.target.value)} />
+                  <p className="text-[12px] text-muted-foreground">If your company already uses DeltaPro and lets your email domain join, you’ll join it instead.</p>
+                </div>
+                <CountryField id="su-country" label="Headquarters country" value={f.country} onChange={pick} />
+                {f.country && (
+                  <details className="group rounded-lg border">
+                    <summary className="flex cursor-pointer list-none items-center gap-2 px-3 py-2.5 text-[13px] [&::-webkit-details-marker]:hidden">
+                      <ChevronRight aria-hidden className="h-3.5 w-3.5 shrink-0 text-muted-foreground group-open:rotate-90" />
+                      <span className="min-w-0">Currency, time zone and formats<span className="block truncate text-[12px] text-muted-foreground">{f.currency} · {f.timezone.replace(/_/g, " ")}</span></span>
+                    </summary>
+                    <div className="space-y-4 border-t px-3 py-3">
+                      <CurrencyField id="su-currency" value={f.currency} onChange={set("currency")} />
+                      <TimezoneField id="su-timezone" value={f.timezone} onChange={set("timezone")} />
+                      <LocaleField id="su-locale" country={f.country} value={f.locale} onChange={set("locale")} />
+                      <p className="text-[12px] text-muted-foreground">You can change these later in Organization.</p>
+                    </div>
+                  </details>
                 )}
-              />
-              <FormField
-                control={form.control}
-                name="company"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="text-foreground">Company</FormLabel>
-                    <FormControl>
-                      <Input
-                        placeholder="Acme Industries"
-                        className="bg-background/50 border-input/60 focus:bg-background transition-colors"
-                        {...field}
-                        disabled={isLoading}
-                      />
-                    </FormControl>
-                    <p className="text-xs text-muted-foreground">If your company already uses DeltaPro with your email domain, you'll join it instead.</p>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="email"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="text-foreground">Email</FormLabel>
-                    <FormControl>
-                      <Input
-                        type="email"
-                        placeholder="m@example.com"
-                        className="bg-background/50 border-input/60 focus:bg-background transition-colors"
-                        {...field}
-                        disabled={isLoading}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="password"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="text-foreground">Password</FormLabel>
-                    <FormControl>
-                      <div className="relative">
-                        <Input
-                          type={showPassword ? "text" : "password"}
-                          placeholder="••••••••"
-                          className="pr-10 bg-background/50 border-input/60 focus:bg-background transition-colors"
-                          {...field}
-                          disabled={isLoading}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((prev) => !prev)}
-                          className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground transition-colors"
-                          disabled={isLoading}
-                        >
-                          {showPassword ? (
-                            <EyeOff className="h-5 w-5" />
-                          ) : (
-                            <Eye className="h-5 w-5" />
-                          )}
-                        </button>
-                      </div>
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <FormField
-                control={form.control}
-                name="confirmPassword"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="text-foreground">Confirm Password</FormLabel>
-                    <FormControl>
-                      <div className="relative">
-                        <Input
-                          type={showConfirmPassword ? "text" : "password"}
-                          placeholder="••••••••"
-                          className="pr-10 bg-background/50 border-input/60 focus:bg-background transition-colors"
-                          {...field}
-                          disabled={isLoading}
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowConfirmPassword((prev) => !prev)}
-                          className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground hover:text-foreground transition-colors"
-                          disabled={isLoading}
-                        >
-                          {showConfirmPassword ? (
-                            <EyeOff className="h-5 w-5" />
-                          ) : (
-                            <Eye className="h-5 w-5" />
-                          )}
-                        </button>
-                      </div>
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-              <Button type="submit" size="lg" className="w-full mt-6 shadow-md" disabled={isLoading}>
-                {isLoading ? "Creating account..." : "Sign Up"}
-              </Button>
-            </form>
-          </Form>
-
-          <div className="mt-8 text-center text-sm text-muted-foreground">
-            Already have an account?{" "}
-            <Link href="/login" className="font-semibold text-primary hover:underline transition-all">
-              Sign in
-            </Link>
-          </div>
-        </motion.div>
+                {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
+                <Button type="submit" className="w-full" disabled={sending}>{sending && <Loader2 className="animate-spin" />} Email me a link</Button>
+              </form>
+            </>
+          )}
+          <p className="mt-6 text-[13px] text-muted-foreground">Already have an account? <Link href="/login" className="font-medium text-primary hover:underline">Sign in</Link></p>
+        </div>
       </div>
     </div>
   );

@@ -24,11 +24,20 @@ export function requireOrgId(): string {
     return id;
 }
 
+/**
+ * Prisma queries are lazy: they start when awaited. A query returned from the callback would start
+ * after the context has closed, so it is started here, inside it.
+ */
+function start<T>(result: T): T {
+    const then = (result as { then?: unknown } | null | undefined)?.then;
+    return typeof then === "function" ? then.call(result, (v: unknown) => v) : result;
+}
+
 export function runWithTenant<T>(orgId: string | null, fn: () => T, userId?: string): T {
-    return storage.run({ orgId, userId }, fn);
+    return storage.run({ orgId, userId }, () => start(fn()));
 }
 
 /** Cross-tenant work (dispatcher, cron fan-out, SCIM token lookup). Queries are not scoped. */
 export function runAsSystem<T>(fn: () => T): T {
-    return storage.run({ orgId: null, system: true }, fn);
+    return storage.run({ orgId: null, system: true }, () => start(fn()));
 }

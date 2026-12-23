@@ -1,185 +1,42 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { motion } from "framer-motion";
-import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
+import * as React from "react";
+import { Globe, Mail } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import Link from "next/link";
-import { ArrowLeft, Mail, MessageSquare, Phone, Send, MapPin, Globe } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { FieldLabel } from "@/components/page";
+
+const EMAIL = "go.fixpert@gmail.com";
 
 export default function ContactPage() {
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [subject, setSubject] = useState("");
-  const [message, setMessage] = useState("");
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const handleSubmit = async (e: FormEvent) => {
+  const [f, setF] = React.useState({ name: "", subject: "", message: "" });
+  const [opened, setOpened] = React.useState(false);
+  const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
-
-    // Simulate premium feedback
-    await new Promise(r => setTimeout(r, 1000));
-
-    const recipientEmail = "go.fixpert@gmail.com";
-    const mailtoLink = `mailto:${recipientEmail}?subject=${encodeURIComponent(
-      subject
-    )}&body=${encodeURIComponent(
-      `Name: ${name}\nEmail: ${email}\n\nMessage:\n${message}`
-    )}`;
-
-    window.location.href = mailtoLink;
-    setIsSubmitting(false);
+    window.location.href = `mailto:${EMAIL}?subject=${encodeURIComponent(f.subject)}&body=${encodeURIComponent(`${f.message}\n\n${f.name}`)}`;
+    setOpened(true);
   };
-
   return (
-    <div className="min-h-screen bg-background relative overflow-hidden font-sans">
-      {/* Dynamic Background Elements */}
-      <div className="absolute top-[-10%] right-[-10%] w-[40%] h-[40%] bg-primary/5 rounded-full blur-[120px]" />
-      <div className="absolute bottom-[-10%] left-[-10%] w-[40%] h-[40%] bg-signal/5 rounded-full blur-[120px]" />
-
-      <div className="container mx-auto px-4 py-20 relative z-10">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="max-w-6xl mx-auto"
-        >
-          <Link href="/" className="group inline-flex items-center gap-2 text-sm font-bold text-muted-foreground hover:text-primary transition-colors mb-12">
-            <div className="h-8 w-8 rounded-xl bg-muted/50 flex items-center justify-center group-hover:bg-primary/10 group-hover:text-primary transition-all">
-              <ArrowLeft className="h-4 w-4" />
-            </div>
-            Back to Home
-          </Link>
-
-          <div className="grid grid-cols-1 lg:grid-cols-5 gap-12 items-start">
-            {/* Left Content Column */}
-            <div className="lg:col-span-2 space-y-10">
-              <div className="space-y-4">
-                <motion.h1
-                  initial={{ opacity: 0, x: -20 }}
-                  animate={{ opacity: 1, x: 0 }}
-                  transition={{ delay: 0.2 }}
-                  className="text-3xl md:text-5xl font-semibold tracking-tight leading-none"
-                >
-                  Let's Talk <span className="text-primary">Strategy.</span>
-                </motion.h1>
-                <motion.p
-                  initial={{ opacity: 0 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ delay: 0.3 }}
-                  className="text-lg text-muted-foreground font-medium max-w-sm"
-                >
-                  Have a question about our scheduling algorithms or need a custom solution? Our engineers are ready to help.
-                </motion.p>
-              </div>
-
-              <div className="space-y-6">
-                {[
-                  { icon: Mail, label: "Email Support", value: "go.fixpert@gmail.com", color: "bg-signal/10 text-signal" },
-                  { icon: Globe, label: "Website", value: "utkristi-io.netlify.app", color: "bg-signal/10 text-signal" },
-                  { icon: MapPin, label: "Headquarters", value: "Remote First, Globally Enabled", color: "bg-signal/10 text-emerald-600" }
-                ].map((item, i) => (
-                  <motion.div
-                    key={i}
-                    initial={{ opacity: 0, x: -20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: 0.4 + i * 0.1 }}
-                    className="flex items-center gap-5 p-4 rounded-2xl bg-muted/30 border border-border/40 hover:bg-muted/50 transition-colors"
-                  >
-                    <div className={`h-12 w-12 rounded-xl flex items-center justify-center ${item.color}`}>
-                      <item.icon className="h-5 w-5" />
-                    </div>
-                    <div>
-                      <p className="text-[10px] uppercase font-semibold tracking-[0.12em] text-muted-foreground mb-0.5 font-mono">{item.label}</p>
-                      <p className="font-bold text-foreground">{item.value}</p>
-                    </div>
-                  </motion.div>
-                ))}
-              </div>
-            </div>
-
-            {/* Right Form Column */}
-            <div className="lg:col-span-3">
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: 0.3 }}
-              >
-                <Card className="border bg-background/60 overflow-hidden rounded-2xl">
-                  <CardContent className="p-8 sm:p-12">
-                    <form className="space-y-8" onSubmit={handleSubmit}>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-8">
-                        <div className="space-y-3">
-                          <Label className="text-xs font-semibold font-mono uppercase tracking-[0.12em] text-muted-foreground ml-1" htmlFor="name">Full Name</Label>
-                          <Input
-                            id="name"
-                            className="h-14 bg-muted/40 border-none rounded-2xl px-6 text-base font-medium focus:ring-2 ring-primary transition-all "
-                            placeholder="John Doe"
-                            value={name}
-                            onChange={(e) => setName(e.target.value)}
-                            required
-                          />
-                        </div>
-                        <div className="space-y-3">
-                          <Label className="text-xs font-semibold font-mono uppercase tracking-[0.12em] text-muted-foreground ml-1" htmlFor="email">Email Address</Label>
-                          <Input
-                            id="email"
-                            type="email"
-                            className="h-14 bg-muted/40 border-none rounded-2xl px-6 text-base font-medium focus:ring-2 ring-primary transition-all "
-                            placeholder="john@example.com"
-                            value={email}
-                            onChange={(e) => setEmail(e.target.value)}
-                            required
-                          />
-                        </div>
-                      </div>
-
-                      <div className="space-y-3">
-                        <Label className="text-xs font-semibold font-mono uppercase tracking-[0.12em] text-muted-foreground ml-1" htmlFor="subject">Subject</Label>
-                        <Input
-                          id="subject"
-                          className="h-14 bg-muted/40 border-none rounded-2xl px-6 text-base font-medium focus:ring-2 ring-primary transition-all "
-                          placeholder="Project Collaboration"
-                          value={subject}
-                          onChange={(e) => setSubject(e.target.value)}
-                          required
-                        />
-                      </div>
-
-                      <div className="space-y-3">
-                        <Label className="text-xs font-semibold font-mono uppercase tracking-[0.12em] text-muted-foreground ml-1" htmlFor="message">Message Details</Label>
-                        <Textarea
-                          id="message"
-                          className="bg-muted/40 border-none rounded-2xl px-6 py-5 text-base font-medium focus:ring-2 ring-primary transition-all min-h-[160px] resize-none"
-                          placeholder="How can we help your team thrive?"
-                          value={message}
-                          onChange={(e) => setMessage(e.target.value)}
-                          required
-                        />
-                      </div>
-
-                      <Button
-                        disabled={isSubmitting}
-                        type="submit"
-                        className="w-full h-16 rounded-2xl font-semibold text-lg transition-all group relative overflow-hidden shadow-lg hover:shadow-primary/20 active:scale-[0.98]"
-                      >
-                        <span className="relative z-10 flex items-center justify-center gap-2">
-                          {isSubmitting ? "Sending Connection..." : "Initialize Message"}
-                          {!isSubmitting && <Send className="h-5 w-5 group-hover:translate-x-1 group-hover:-translate-y-1 transition-transform" />}
-                        </span>
-                        <div className="absolute inset-0 bg-primary opacity-100 group-hover:opacity-90 transition-opacity" />
-                      </Button>
-                    </form>
-                  </CardContent>
-                </Card>
-              </motion.div>
-            </div>
-          </div>
-        </motion.div>
+    <div className="mx-auto grid max-w-6xl gap-12 px-5 py-20 lg:grid-cols-[1fr_1.2fr]">
+      <div>
+        <p className="text-[13px] font-medium text-primary">Contact</p>
+        <h1 className="mt-2 text-[36px] font-semibold leading-tight tracking-[-0.03em]">Talk to the people who build it</h1>
+        <p className="mt-4 max-w-md text-[15px] text-muted-foreground">Ask for a demo, a move to a bigger plan, or help with a rota that won’t balance. It helps to say how many people and shifts you have.</p>
+        <ul className="mt-8 space-y-3 text-[14px]">
+          <li><a href={`mailto:${EMAIL}`} className="inline-flex items-center gap-2.5 hover:underline"><Mail className="h-4 w-4 text-muted-foreground" />{EMAIL}</a></li>
+          <li><a href="https://utkristi-io.netlify.app" target="_blank" rel="noreferrer" className="inline-flex items-center gap-2.5 hover:underline"><Globe className="h-4 w-4 text-muted-foreground" />utkristi-io.netlify.app</a></li>
+        </ul>
       </div>
+      <form onSubmit={submit} className="surface space-y-4 p-6">
+        <div className="space-y-1.5"><FieldLabel htmlFor="c-name">Your name</FieldLabel><Input id="c-name" required autoComplete="name" value={f.name} onChange={e => setF({ ...f, name: e.target.value })} /></div>
+        <div className="space-y-1.5"><FieldLabel htmlFor="c-subject">Subject</FieldLabel><Input id="c-subject" required value={f.subject} onChange={e => setF({ ...f, subject: e.target.value })} /></div>
+        <div className="space-y-1.5"><FieldLabel htmlFor="c-message">Message</FieldLabel><Textarea id="c-message" required rows={6} value={f.message} onChange={e => setF({ ...f, message: e.target.value })} /></div>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" size="lg"><Mail /> Open in your email app</Button>
+          <p role="status" className="text-[13px] text-muted-foreground">{opened ? `Send it from your email app. Nothing opened? Write to ${EMAIL}.` : "You send it from your own address."}</p>
+        </div>
+      </form>
     </div>
   );
 }

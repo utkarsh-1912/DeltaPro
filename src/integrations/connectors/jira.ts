@@ -48,8 +48,6 @@ async function transition(ctx: ConnectorContext, issueKey: string, status: Statu
 export const jiraConnector: Connector = {
     provider: "jira",
     name: "Jira Cloud",
-    category: "Developer tools",
-    description: "Mirror DeltaPro tasks as Jira issues, keep status and comments in step, and pull Jira status changes back.",
     fields: [
         { key: "siteUrl", label: "Jira site URL", type: "url", scope: "config", required: true, placeholder: "https://yourcompany.atlassian.net" },
         { key: "projectMap", label: "Project mapping", type: "textarea", scope: "config", required: true, placeholder: "DELTA=DP\nOPS=OPS", help: "One DeltaPro project key = Jira project key per line. Unmapped projects are ignored." },

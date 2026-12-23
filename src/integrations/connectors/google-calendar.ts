@@ -1,3 +1,4 @@
+import { orgRegion } from "@/services/region";
 import { failure, http, networkFailure, readBody } from "../http";
 import type { Connector, ConnectorContext } from "../types";
 import { applyPlan, planCalendar, timedEnd, type CalendarItem } from "./calendar-common";
@@ -41,11 +42,9 @@ function toGoogle(item: CalendarItem, tz: string) {
 export const googleCalendarConnector: Connector = {
     provider: "google_calendar",
     name: "Google Calendar",
-    category: "Calendar",
-    description: "Add approved leave and published shifts to a shared Google calendar; remove them on cancellation.",
     fields: [
         { key: "calendarId", label: "Calendar ID", type: "text", scope: "config", default: "primary", help: "Use a shared team calendar's ID, or primary." },
-        { key: "timeZone", label: "Time zone", type: "text", scope: "config", default: "Asia/Kolkata", placeholder: "Asia/Kolkata" },
+        { key: "timeZone", label: "Time zone", type: "text", scope: "config", placeholder: "Europe/Lisbon", help: "Leave empty to use your organization's time zone." },
         { key: "syncLeave", label: "Sync approved leave", type: "boolean", scope: "config", default: true },
         { key: "syncShifts", label: "Sync rota shifts", type: "boolean", scope: "config", default: true },
         { key: "inviteAttendees", label: "Invite the employee to each event", type: "boolean", scope: "config", default: false },
@@ -78,7 +77,7 @@ export const googleCalendarConnector: Connector = {
     async handle(event, ctx) {
         const plan = planCalendar(event, ctx.integration.config);
         const calendarId = encodeURIComponent(ctx.integration.config.calendarId || "primary");
-        const tz = ctx.integration.config.timeZone || "UTC";
+        const tz = ctx.integration.config.timeZone || (await orgRegion()).timezone;
         try {
             const token = await accessToken(ctx);
             const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
@@ -99,6 +98,11 @@ export const googleCalendarConnector: Connector = {
         } catch (e) {
             return networkFailure(e, "Google Calendar");
         }
+    },
+    async disconnect(ctx) {
+        if (!ctx.credentials.refresh_token) return false;
+        const res = await http("https://oauth2.googleapis.com/revoke", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ token: ctx.credentials.refresh_token }) });
+        return res.ok;
     },
     async healthCheck(ctx) {
         try {

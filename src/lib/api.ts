@@ -4,6 +4,7 @@ import { z, ZodError } from "zod";
 import { auth } from "@/auth";
 import { prisma } from "@/lib/prisma";
 import { HttpError } from "@/lib/errors";
+import { log } from "@/lib/log";
 import { runWithTenant } from "@/server/context";
 import { hasFeature, planFor, type Feature } from "@/server/plans";
 import { getOrganization } from "@/services/organizations";
@@ -33,8 +34,10 @@ export function toErrorResponse(error: unknown): Response {
         if (error.code === "P2025") return NextResponse.json({ error: "Not found" }, { status: 404 });
         if (error.code === "P2003") return NextResponse.json({ error: "Referenced record does not exist." }, { status: 400 });
     }
-    console.error(error);
-    return NextResponse.json({ error: "Internal Server Error" }, { status: 500 });
+    // People can quote this id, and it finds the log line.
+    const requestId = crypto.randomUUID().slice(0, 8);
+    log.error("api.failed", error, { requestId });
+    return NextResponse.json({ error: `Something went wrong on our side. Reference ${requestId}.`, requestId }, { status: 500 });
 }
 
 function toResponse(result: unknown, status = 200): Response {

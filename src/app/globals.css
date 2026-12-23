@@ -3,174 +3,233 @@
 @tailwind utilities;
 
 /*
-  DeltaPro design system
-  Light: ice paper + navy ink (after reminous.com). Dark: night ink + film grain (after eddyrlora.com).
-  Display: Archivo, condensed via the wdth axis. Body: Inter Tight. Labels and data: Geist Mono.
-*/
+ * DeltaPro design system, v4 ("Orbit").
+ * Software about the 24-hour day: deep space-blue by default, edge-lit panels over a slow aurora,
+ * instrument-style numerals, and light used to mean "live". The light theme keeps the same shapes.
+ */
+
 :root {
-  --sidebar-width: 264px;
-  --sidebar-collapsed-width: 76px;
-  --header-height: 64px;
+  --sidebar-width: 248px;
+  --sidebar-collapsed-width: 60px;
+  --header-height: 52px;
 }
 
 @layer base {
   :root {
-    --background: 220 38% 97%;
-    --foreground: 222 57% 13%;
+    --background: 220 40% 99%;
+    --foreground: 226 40% 11%;
+    --canvas: 222 45% 95.5%;
     --card: 0 0% 100%;
-    --card-foreground: 222 57% 13%;
+    --card-foreground: 226 40% 11%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222 57% 13%;
-    --primary: 222 57% 13%;
-    --primary-foreground: 220 38% 97%;
-    --secondary: 220 33% 93%;
-    --secondary-foreground: 222 57% 15%;
-    --muted: 220 30% 93%;
-    --muted-foreground: 222 14% 42%;
-    --accent: 221 80% 93%;
-    --accent-foreground: 222 57% 15%;
-    --destructive: 0 72% 50%;
+    --popover-foreground: 226 40% 11%;
+    --primary: 246 84% 58%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 222 36% 94%;
+    --secondary-foreground: 226 36% 18%;
+    --muted: 222 38% 95.5%;
+    --muted-foreground: 224 14% 41%;
+    --subtle: 224 14% 52%;
+    --accent: 246 90% 96%;
+    --accent-foreground: 246 62% 42%;
+    --destructive: 350 78% 48%;
     --destructive-foreground: 0 0% 100%;
-    --border: 222 22% 88%;
-    --input: 222 22% 86%;
-    --ring: 221 83% 55%;
-    --radius: 0.9rem;
-    --signal: 221 83% 53%;
-    --ink: 222 57% 13%;
-    --paper: 220 38% 97%;
-    --success: 158 64% 32%;
-    --warning: 35 92% 42%;
-    --sidebar-background: 0 0% 100%;
-    --sidebar-foreground: var(--foreground);
-    --sidebar-primary: var(--primary);
-    --sidebar-primary-foreground: var(--primary-foreground);
-    --sidebar-accent: var(--secondary);
-    --sidebar-accent-foreground: var(--secondary-foreground);
-    --sidebar-border: var(--border);
-    --sidebar-ring: var(--ring);
-    --chart-1: 222 57% 22%;
-    --chart-2: 221 83% 58%;
-    --chart-3: 199 89% 46%;
-    --chart-4: 172 66% 36%;
-    --chart-5: 35 92% 50%;
+    --border: 222 30% 89%;
+    --input: 222 26% 84%;
+    --ring: 246 84% 58%;
+    --radius: 0.75rem;
+    --success: 162 78% 28%;
+    --warning: 30 96% 38%;
+    --info: 194 92% 32%;
+    --sidebar-background: 222 45% 95.5%;
+    --sidebar-foreground: 226 22% 28%;
+    --sidebar-primary: 246 84% 58%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 222 40% 90%;
+    --sidebar-accent-foreground: 226 40% 11%;
+    --sidebar-border: 222 30% 88%;
+    --sidebar-ring: 246 84% 58%;
+    --shadow-color: 226 50% 20%;
+    --beam: 190 95% 42%;
+    --edge: 0 0% 100%;
+    --aurora: .5;
   }
 
   .dark {
-    --background: 60 4% 4.5%;
-    --foreground: 45 14% 92%;
-    --card: 60 3% 7.5%;
-    --card-foreground: 45 14% 92%;
-    --popover: 60 3% 8%;
-    --popover-foreground: 45 14% 92%;
-    --primary: 45 14% 92%;
-    --primary-foreground: 60 4% 6%;
-    --secondary: 60 3% 12%;
-    --secondary-foreground: 45 14% 92%;
-    --muted: 60 3% 11%;
-    --muted-foreground: 45 6% 62%;
-    --accent: 221 40% 18%;
-    --accent-foreground: 45 14% 94%;
-    --destructive: 0 66% 54%;
-    --destructive-foreground: 0 0% 100%;
-    --border: 60 3% 16%;
-    --input: 60 3% 18%;
-    --ring: 221 90% 68%;
-    --signal: 221 92% 68%;
-    --ink: 60 4% 4.5%;
-    --paper: 45 14% 92%;
-    --success: 158 60% 50%;
-    --warning: 38 92% 60%;
-    --sidebar-background: 60 4% 5.5%;
-    --chart-1: 45 14% 88%;
-    --chart-2: 221 92% 68%;
-    --chart-3: 199 89% 56%;
-    --chart-4: 172 60% 48%;
-    --chart-5: 38 92% 60%;
+    --background: 228 38% 6.5%;
+    --foreground: 220 40% 95%;
+    --canvas: 229 48% 3.8%;
+    --card: 227 34% 8.8%;
+    --card-foreground: 220 40% 95%;
+    --popover: 227 36% 10%;
+    --popover-foreground: 220 40% 95%;
+    --primary: 246 95% 72%;
+    --primary-foreground: 230 60% 6%;
+    --secondary: 226 28% 14%;
+    --secondary-foreground: 220 36% 91%;
+    --muted: 226 28% 13%;
+    --muted-foreground: 222 20% 68%;
+    --subtle: 222 14% 54%;
+    --accent: 246 48% 19%;
+    --accent-foreground: 246 100% 87%;
+    --destructive: 350 86% 66%;
+    --destructive-foreground: 230 60% 6%;
+    --border: 226 28% 18%;
+    --input: 226 26% 23%;
+    --ring: 190 95% 60%;
+    --success: 160 76% 54%;
+    --warning: 38 96% 62%;
+    --info: 190 95% 60%;
+    --sidebar-background: 229 48% 3.8%;
+    --sidebar-foreground: 222 22% 74%;
+    --sidebar-primary: 246 95% 72%;
+    --sidebar-primary-foreground: 230 60% 6%;
+    --sidebar-accent: 226 32% 13%;
+    --sidebar-accent-foreground: 220 40% 96%;
+    --sidebar-border: 226 28% 15%;
+    --sidebar-ring: 190 95% 60%;
+    --shadow-color: 230 80% 2%;
+    --beam: 190 95% 60%;
+    --edge: 220 80% 85%;
+    --aurora: 1;
   }
 }
 
 @layer base {
-  * {
-    @apply border-border;
-  }
-
+  * { @apply border-border; }
   html { scroll-behavior: auto; }
-  html.lenis, html.lenis body { height: auto; }
-  .lenis.lenis-smooth [data-lenis-prevent] { overscroll-behavior: contain; }
   body {
-    @apply bg-background text-foreground;
-    font-feature-settings: "ss01", "cv11";
+    @apply bg-background text-foreground text-[14px] leading-[1.5];
+    
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
   }
-  /* Film grain on the dark theme, as on eddyrlora.com. */
-  .dark body::before {
-    content: ""; position: fixed; inset: -50%; z-index: 100; pointer-events: none; opacity: .045;
-    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' height='180'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-    animation: grain 1.2s steps(6) infinite;
-  }
-  h1, h2, h3 { letter-spacing: -0.025em; text-wrap: balance; }
-  ::selection { background: hsl(var(--signal) / 0.28); }
-  :focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+  h1, h2, h3, h4 { letter-spacing: -0.015em; text-wrap: balance; }
+  ::selection { background: hsl(var(--primary) / 0.18); }
+  :focus-visible { outline: 2px solid hsl(var(--ring) / .6); outline-offset: 2px; }
+  input[type="date"]::-webkit-calendar-picker-indicator { opacity: .5; }
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+    *, *::before, *::after { animation: none !important; transition-duration: 0.01ms !important; }
   }
 }
 
 @layer components {
-  /* Condensed display type: page titles, KPI figures, wordmarks. */
-  .condensed { font-stretch: 75%; font-variation-settings: "wdth" 75; }
-  .wordmark { @apply font-display uppercase font-extrabold leading-[0.82] tracking-[-0.02em]; font-variation-settings: "wdth" 62; font-stretch: 62%; }
-  .page-title { @apply condensed font-display text-[2.25rem] sm:text-[3rem] font-bold leading-[0.95] tracking-[-0.02em]; }
-  .section-title { @apply condensed font-display text-2xl font-bold tracking-[-0.01em]; }
-  .kpi { @apply condensed font-display text-4xl font-bold tabular-nums leading-none tracking-[-0.02em]; }
-  .eyebrow { @apply font-mono text-[11px] uppercase tracking-[0.16em] text-muted-foreground; }
-  .surface { @apply rounded-[var(--radius)] border bg-card; }
-  .pill { @apply inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[10.5px] uppercase tracking-[0.08em]; }
+  /* Type scale. Kept as named classes so every screen speaks the same way. */
+  .page-title { @apply text-[26px] font-semibold leading-tight tracking-[-0.035em] text-foreground; }
+  .section-title { @apply text-[15px] font-semibold tracking-[-0.01em]; }
+  .kpi { @apply font-mono text-[28px] font-normal tabular-nums leading-none tracking-[-0.06em]; }
+  .label-caps { @apply font-mono text-[10.5px] font-medium uppercase tracking-[0.08em] text-muted-foreground; }
+
+  /* Surfaces */
+  /* Edge-lit panel: a hairline that is brightest where light would fall, at the top left. */
+  .surface, .surface-raised {
+    position: relative;
+    @apply rounded-xl border border-transparent;
+    background:
+      linear-gradient(hsl(var(--card)), hsl(var(--card))) padding-box,
+      linear-gradient(145deg, hsl(var(--edge) / .3), hsl(var(--border)) 28%, hsl(var(--border)) 72%, hsl(var(--beam) / .28)) border-box;
+    box-shadow: 0 1px 2px hsl(var(--shadow-color) / .05), 0 12px 32px -20px hsl(var(--shadow-color) / .25);
+  }
+  .surface-raised { box-shadow: 0 24px 64px -24px hsl(var(--shadow-color) / .5), 0 0 0 1px hsl(var(--edge) / .04); }
+  .glow-text { background: linear-gradient(100deg, hsl(var(--foreground)) 30%, hsl(var(--primary)) 75%, hsl(var(--beam))); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  /* Data colours (people, shifts). Set --c; the text is darkened or lifted to stay readable on each theme. */
+  .tint { --c: hsl(var(--primary)); color: color-mix(in srgb, var(--c) 78%, black); background: color-mix(in srgb, var(--c) 13%, transparent); border-color: color-mix(in srgb, var(--c) 36%, transparent); }
+  .dark .tint { color: color-mix(in srgb, var(--c) 52%, white); background: color-mix(in srgb, var(--c) 24%, transparent); border-color: color-mix(in srgb, var(--c) 55%, transparent); }
+
+  /* Light behind the app. It settles into place once and then stays still, so nothing moves behind work. */
+  .aurora { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: var(--aurora); }
+  .aurora::before, .aurora::after { content: ""; position: absolute; width: 60vmax; height: 60vmax; border-radius: 50%; filter: blur(60px); }
+  .aurora::before { left: -22vmax; top: -34vmax; background: radial-gradient(circle, hsl(246 90% 62% / .28), transparent 62%); }
+  .aurora::after { right: -26vmax; bottom: -36vmax; background: radial-gradient(circle, hsl(190 95% 50% / .18), transparent 62%); }
+
+  .pill { @apply inline-flex h-5 items-center gap-1 rounded-[5px] border px-1.5 text-[11px] font-medium leading-none; }
+  .kbd { @apply inline-flex h-5 min-w-5 items-center justify-center rounded border bg-muted px-1 font-mono text-[10.5px] text-muted-foreground; }
+
+  /* Data tables */
+  .table-head { @apply h-9 px-4 text-left text-[11.5px] font-medium text-muted-foreground whitespace-nowrap; }
+  .table-cell { @apply px-4 py-2.5 align-middle; }
+  .table-row { @apply border-b last:border-0 transition-colors hover:bg-muted/50; }
 }
 
 @layer utilities {
-  .font-mono-label { @apply font-mono text-[11px] uppercase tracking-[0.14em]; }
-  .grain { position: relative; }
-  .grain::after {
-    content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .08; mix-blend-mode: overlay;
-    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
-  }
-  .halftone {
-    background-image: radial-gradient(circle, hsl(var(--primary)) 1.4px, transparent 1.6px);
-    background-size: 9px 9px;
-    -webkit-mask-image: radial-gradient(circle at var(--hx, 20%) var(--hy, 50%), #000 0%, transparent 62%);
-            mask-image: radial-gradient(circle at var(--hx, 20%) var(--hy, 50%), #000 0%, transparent 62%);
-  }
-  .dotgrid {
-    background-image: radial-gradient(hsl(var(--foreground) / .10) 1px, transparent 1px);
-    background-size: 22px 22px;
-  }
-  .hairline { @apply border-border/70; }
-  .glass { @apply bg-white/50 backdrop-blur-md border border-white/30 shadow-lg dark:bg-black/40 dark:border-white/10; }
-  .glass-card { @apply bg-card/70 backdrop-blur-xl border shadow-2xl; }
-  .bg-ink { background-color: hsl(222 57% 9%); color: hsl(220 38% 96%); }
-  .bg-night { background-color: hsl(60 4% 4.5%); color: hsl(45 14% 92%); }
-  .bg-slate-gradient { background-color: hsl(222 57% 9%); }
-  .text-gradient { color: hsl(var(--signal)); }
-  .mono-num { font-family: var(--font-mono), ui-monospace, monospace; font-variant-numeric: tabular-nums; }
-  .mask-fade-x { -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent); mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent); }
-  .scrollbar-hide { scrollbar-width: none; }
-  .scrollbar-hide::-webkit-scrollbar { display: none; }
+  .bg-canvas { background-color: hsl(var(--canvas)); }
+  .text-subtle { color: hsl(var(--subtle)); }
+  .tabular { font-variant-numeric: tabular-nums; }
 
-  @keyframes marquee { to { transform: translateX(-50%); } }
-  .animate-marquee { animation: marquee 40s linear infinite; }
-  @keyframes drift { 0%,100% { transform: translate3d(0,0,0) } 50% { transform: translate3d(2%, -3%, 0) } }
-  .animate-drift { animation: drift 14s ease-in-out infinite; }
-  @keyframes grain { 0%,100% { transform: translate(0,0) } 20% { transform: translate(-3%,2%) } 40% { transform: translate(2%,-3%) } 60% { transform: translate(-2%,3%) } 80% { transform: translate(3%,-1%) } }
-  @keyframes scan { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
-  .animate-scan { animation: scan 2.6s cubic-bezier(.65,0,.35,1) infinite; }
+  @keyframes settle { from { opacity: 0; transform: translate3d(5vmax, 4vmax, 0) scale(1.15); } }
+  @keyframes beacon { 0% { box-shadow: 0 0 0 0 hsl(var(--success) / .5); } 80%, 100% { box-shadow: 0 0 0 7px hsl(var(--success) / 0); } }
+  .beacon { animation: beacon 2.2s ease-out infinite; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+  .animate-rise { animation: rise .35s cubic-bezier(.2,.8,.2,1) both; }
+  /* Sections rise in as they are scrolled to. Without support for it, or without scripts, they are simply there. */
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    @media (prefers-reduced-motion: no-preference) {
+      .reveal { animation: lift linear backwards; animation-timeline: view(); animation-range: entry 0% entry 60%; }
+      /* Module drawings follow their own card; --i sets the order of the parts. */
+      .art-card { view-timeline: --card; }
+      .art :is(.art-up, .art-side, .art-pop, .art-ring) { transform-box: fill-box; animation: grow-up linear backwards; animation-timeline: --card; animation-range: entry calc(20% + var(--i) * 6%) entry calc(75% + var(--i) * 6%); }
+      .art .art-up { transform-origin: bottom; }
+      .art .art-side { transform-origin: left; animation-name: grow-side; }
+      .art .art-pop { transform-origin: center; animation-name: pop; }
+      .art .art-ring { animation-name: draw; }
+    }
+  }
+  @keyframes lift { from { opacity: 0; transform: translateY(28px) scale(.985); } }
+  @keyframes grow-up { from { opacity: 0; transform: scaleY(0); } }
+  @keyframes grow-side { from { opacity: 0; transform: scaleX(0); } }
+  @keyframes pop { from { opacity: 0; transform: scale(.3); } }
+  @keyframes draw { from { stroke-dasharray: 0 1; } }
 
-  @keyframes rise { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
-  .page-stagger > * > * { animation: rise .7s cubic-bezier(.22,1,.36,1) both; }
-  .page-stagger > * > *:nth-child(1) { animation-delay: .02s; }
-  .page-stagger > * > *:nth-child(2) { animation-delay: .08s; }
-  .page-stagger > * > *:nth-child(3) { animation-delay: .14s; }
-  .page-stagger > * > *:nth-child(4) { animation-delay: .2s; }
-  .page-stagger > * > *:nth-child(n+5) { animation-delay: .26s; }
+  @media (prefers-reduced-motion: no-preference) {
+    .aurora::before, .aurora::after { animation: settle 1.6s cubic-bezier(.2,.8,.2,1) backwards; }
+    /* A page's blocks arrive one after another. "backwards" leaves no transform behind, which would trap menus. */
+    .page-enter > * > * { animation: arrive .42s cubic-bezier(.2,.8,.2,1) backwards; animation-delay: calc(min(var(--n, 0), 6) * 45ms); }
+    .page-enter > * > :nth-child(2) { --n: 1; } .page-enter > * > :nth-child(3) { --n: 2; } .page-enter > * > :nth-child(4) { --n: 3; }
+    .page-enter > * > :nth-child(5) { --n: 4; } .page-enter > * > :nth-child(6) { --n: 5; } .page-enter > * > :nth-child(n+7) { --n: 6; }
+    .dial-arc { animation: draw 1.1s cubic-bezier(.3,.7,.1,1) backwards; }
+
+    /* The mark. "Now" moves up to the day on hover, and keeps arriving while something loads. */
+    .logo path { transition: transform .3s cubic-bezier(.3,1.6,.5,1); }
+    :is(a, button):hover > .logo .logo-now { transform: translateX(2.5px); }
+    :is(a, button):hover > .logo :is(.logo-day, .logo-night) { transform: translateX(1px); }
+    .ask-busy { transform-box: fill-box; transform-origin: center; animation: think 1.2s ease-in-out infinite; }
+    .logo-busy .logo-now { animation: now-in 1.3s cubic-bezier(.3,.8,.2,1) infinite; }
+    .logo-busy .logo-day { animation: half 1.3s ease-out infinite; }
+    .logo-busy .logo-night { animation: half 1.3s .12s ease-out infinite; }
+  }
+  @keyframes arrive { from { opacity: 0; transform: translateY(10px); } }
+  @keyframes now-in { 0% { transform: translateX(-6px); opacity: 0; } 35%, 75% { transform: none; opacity: 1; } 100% { transform: translateX(6px); opacity: 0; } }
+  @keyframes think { 0%, 100% { transform: none; } 50% { transform: translateY(-1.5px) scale(.78); } }
+  @keyframes half { 0%, 25% { opacity: .35; } 50%, 80% { opacity: 1; } 100% { opacity: .35; } }
+
+  /* Cards on the landing page catch light near the pointer; --x and --y come from the page. */
+  .lit::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; transition: opacity .3s; background: radial-gradient(260px circle at var(--x, 50%) var(--y, 50%), hsl(var(--primary) / .14), transparent 70%); }
+  .lit:hover::after { opacity: 1; }
+  @keyframes shimmer { 100% { transform: translateX(100%); } }
 }
+
+/*
+ * Scrollbars: a slim floating thumb that lights up in the brand gradient when used. WebKit and
+ * Chromium get the full version. Setting scrollbar-color there would switch it off, so the standard
+ * properties go only to browsers without ::-webkit-scrollbar. High-contrast mode keeps the system's own.
+ */
+@media (forced-colors: none) {
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: hsl(var(--muted-foreground) / .45) transparent; }
+  }
+  ::-webkit-scrollbar { width: 12px; height: 12px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { border: 4px solid transparent; border-radius: 99px; background: hsl(var(--muted-foreground) / .38) padding-box; min-height: 44px; min-width: 44px; }
+  ::-webkit-scrollbar-thumb:hover { border-width: 3px; background: linear-gradient(hsl(var(--primary)), hsl(var(--beam))) padding-box; }
+  ::-webkit-scrollbar-thumb:active { border-width: 2px; background: linear-gradient(hsl(var(--primary)), hsl(var(--beam))) padding-box; }
+  ::-webkit-scrollbar-thumb:horizontal:hover, ::-webkit-scrollbar-thumb:horizontal:active { background: linear-gradient(90deg, hsl(var(--primary)), hsl(var(--beam))) padding-box; }
+}
+
+/* Changing the theme sweeps out from the button that did it. */
+@media (prefers-reduced-motion: no-preference) {
+  .theme-sweep::view-transition-old(root) { animation: none; }
+  .theme-sweep::view-transition-new(root) { animation: sweep .55s cubic-bezier(.4,0,.2,1); }
+  @keyframes sweep { from { clip-path: circle(0 at var(--sx) var(--sy)); } to { clip-path: circle(150vmax at var(--sx) var(--sy)); } }
+}
+.theme-sweep::view-transition-old(root), .theme-sweep::view-transition-new(root) { mix-blend-mode: normal; }

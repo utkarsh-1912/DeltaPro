@@ -12,7 +12,7 @@ const clockOutSchema = z.object({
     longitude: z.number().nullable().optional(),
     accuracy: z.number().nullable().optional(),
     reason: z.enum(["OUT_OF_RANGE"]).nullable().optional(),
-}).passthrough();
+});
 
 /** Clock out. reason=OUT_OF_RANGE records an automatic clock-out after the server re-checks the geofence. */
 export const PATCH = route<{ id: string }>(async ({ req, user, params }) => {

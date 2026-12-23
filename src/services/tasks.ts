@@ -4,12 +4,15 @@ import { notify, type Db } from "@/lib/activity";
 import { HttpError, type SessionUser } from "@/lib/api";
 import { emitEvent, scheduleDispatch, type EventType } from "@/integrations/events";
 import { appBaseUrl } from "@/integrations/http";
-import { person } from "./shared";
+import { person, assertPeople, parseDay, ymd } from "./shared";
+
+/** What anyone in the organization may see of a person. */
+const PERSON = { select: { id: true, name: true, email: true, image: true, role: true } } as const;
 
 const TASK_INCLUDE = {
-    project: true,
-    assignee: true,
-    reporter: true,
+    project: { select: { id: true, key: true, name: true } },
+    assignee: PERSON,
+    reporter: PERSON,
 } satisfies Prisma.TaskInclude;
 
 type FullTask = Prisma.TaskGetPayload<{ include: typeof TASK_INCLUDE }>;
@@ -40,12 +43,8 @@ async function emitTask(db: Db, type: EventType, t: FullTask, actor: SessionUser
 
 /** Next key for a project: PROJ-1, PROJ-2 … based on the highest existing number. */
 async function nextTaskKey(db: Db, projectId: string, projectKey: string): Promise<string> {
-    const keys = await db.task.findMany({ where: { projectId }, select: { key: true } });
-    const max = keys.reduce((m, { key }) => {
-        const n = Number(key.split("-").pop());
-        return Number.isFinite(n) && n > m ? n : m;
-    }, 0);
-    return `${projectKey}-${max + 1}`;
+    const [{ max }] = await db.$queryRaw<{ max: number | null }[]>`SELECT MAX(substring("key" from '-([0-9]{1,9})$')::int) AS max FROM "Task" WHERE "projectId" = ${projectId}`;
+    return `${projectKey}-${(max ?? 0) + 1}`;
 }
 
 export type TaskInput = {
@@ -56,12 +55,14 @@ export type TaskInput = {
     priority?: TaskPriority;
     type?: TaskType;
     assigneeId?: string | null;
+    /** yyyy-MM-dd */
+    dueDate?: string | null;
 };
 
 export async function createTask(actor: SessionUser, input: TaskInput) {
     const project = await prisma.project.findUnique({ where: { id: input.projectId } });
-    if (!project) throw new HttpError(400, "Project not found.");
-
+    if (!project) throw new HttpError(400, "Project not found. Choose another project.");
+    await assertPeople([input.assigneeId]);
     for (let attempt = 0; attempt < 5; attempt++) {
         try {
             const task = await prisma.$transaction(async tx => {
@@ -76,6 +77,7 @@ export async function createTask(actor: SessionUser, input: TaskInput) {
                         type: input.type ?? TaskType.TASK,
                         reporterId: actor.id,
                         assigneeId: input.assigneeId || null,
+                        dueDate: input.dueDate ? parseDay(input.dueDate) : null,
                     },
                     include: TASK_INCLUDE,
                 });
@@ -98,13 +100,17 @@ export async function createTask(actor: SessionUser, input: TaskInput) {
 
 export type TaskPatch = Partial<Omit<TaskInput, "projectId">>;
 
-export async function updateTask(actor: SessionUser | null, taskId: string, patch: TaskPatch, opts: { origin?: string | null } = {}) {
-    const before = await prisma.task.findUnique({ where: { id: taskId } });
-    if (!before) throw new HttpError(404, "Task not found.");
+/** The text an editor started from. If it has changed since, the save is refused instead of replacing someone's work. */
+export type TaskBase = { title?: string; description?: string | null };
 
+/** Writes only the fields in `patch`, so two people changing different fields both keep their change. */
+export async function updateTask(actor: SessionUser | null, taskId: string, patch: TaskPatch, opts: { origin?: string | null; base?: TaskBase } = {}) {
+    await assertPeople([patch.assigneeId]);
     const task = await prisma.$transaction(async tx => {
-        const updated = await tx.task.update({
-            where: { id: taskId },
+        const before = await tx.task.findUnique({ where: { id: taskId } });
+        if (!before) throw new HttpError(404, "Task not found. It may have been deleted.");
+        const { count } = await tx.task.updateMany({
+            where: { id: taskId, ...(opts.base ?? {}) },
             data: {
                 title: patch.title,
                 description: patch.description,
@@ -112,9 +118,11 @@ export async function updateTask(actor: SessionUser | null, taskId: string, patc
                 priority: patch.priority,
                 type: patch.type,
                 assigneeId: patch.assigneeId === undefined ? undefined : patch.assigneeId || null,
+                dueDate: patch.dueDate === undefined ? undefined : patch.dueDate ? parseDay(patch.dueDate) : null,
             },
-            include: TASK_INCLUDE,
         });
+        if (count === 0) throw new HttpError(409, "Someone else changed this text while you were editing. Copy yours, then reload the task.");
+        const updated = await tx.task.findUniqueOrThrow({ where: { id: taskId }, include: TASK_INCLUDE });
         if (patch.status && patch.status !== before.status) {
             await emitTask(tx, "task.status_changed", updated, actor, { previousStatus: before.status }, opts.origin);
             if (updated.reporterId !== actor?.id) {
@@ -122,7 +130,8 @@ export async function updateTask(actor: SessionUser | null, taskId: string, patc
             }
         }
         const fieldsChanged = (patch.title && patch.title !== before.title) || (patch.priority && patch.priority !== before.priority)
-            || (patch.description !== undefined && patch.description !== before.description) || (patch.assigneeId !== undefined && (patch.assigneeId || null) !== before.assigneeId);
+            || (patch.description !== undefined && patch.description !== before.description) || (patch.assigneeId !== undefined && (patch.assigneeId || null) !== before.assigneeId)
+            || (patch.dueDate !== undefined && (patch.dueDate || null) !== (before.dueDate ? ymd(before.dueDate) : null));
         if (fieldsChanged) await emitTask(tx, "task.updated", updated, actor, {}, opts.origin);
         if (patch.assigneeId && patch.assigneeId !== before.assigneeId && patch.assigneeId !== actor?.id) {
             await notify(tx, patch.assigneeId, "Task assigned", `${updated.key}: ${updated.title}`, "task");
@@ -134,10 +143,11 @@ export async function updateTask(actor: SessionUser | null, taskId: string, patc
 }
 
 export async function addTaskComment(author: { id: string } & Partial<SessionUser>, taskId: string, content: string, opts: { origin?: string | null } = {}) {
-    if (!content?.trim()) throw new HttpError(400, "Comment content is required");
+    if (!content?.trim()) throw new HttpError(400, "Write a comment first.");
     const comment = await prisma.$transaction(async tx => {
-        const created = await tx.taskComment.create({ data: { content: content.trim(), taskId, userId: author.id }, include: { user: true } });
-        const task = await tx.task.findUniqueOrThrow({ where: { id: taskId }, include: TASK_INCLUDE });
+        const task = await tx.task.findUnique({ where: { id: taskId }, include: TASK_INCLUDE });
+        if (!task) throw new HttpError(404, "Task not found. It may have been deleted.");
+        const created = await tx.taskComment.create({ data: { content: content.trim(), taskId, userId: author.id }, include: { user: PERSON } });
         await emitTask(tx, "task.commented", task, author.role ? (author as SessionUser) : null, { comment: { body: created.content, author: person(created.user) } }, opts.origin);
         for (const uid of new Set([task.assigneeId, task.reporterId])) {
             if (uid && uid !== author.id) await notify(tx, uid, `New comment on ${task.key}`, created.content.slice(0, 140), "task");

@@ -1,362 +1,129 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import * as z from "zod";
+import * as React from "react";
+import Link from "next/link";
+import { signIn, useSession } from "next-auth/react";
+import { useTheme } from "next-themes";
+import { Download, Loader2, Monitor, Moon, Sun } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { useSession } from "next-auth/react";
-import { motion } from "framer-motion";
-import { Eye, EyeOff } from "lucide-react";
-import { useRotaStore, useRotaStoreActions } from "@/lib/store";
-import { Switch } from "@/components/ui/switch";
-import { Separator } from "@/components/ui/separator";
-import { Label } from "@/components/ui/label";
-
-const profileSchema = z.object({
-  name: z.string().min(2, "Name must be at least 2 characters."),
-  email: z.string().email(),
-});
-
-const passwordSchema = z
-  .object({
-    currentPassword: z.string().min(1, "Current password is required."),
-    newPassword: z.string().min(6, "New password must be at least 6 characters."),
-    confirmPassword: z.string(),
-  })
-  .refine((data) => data.newPassword === data.confirmPassword, {
-    message: "Passwords don't match.",
-    path: ["confirmPassword"],
-  });
+import { FieldLabel, PageHeader, Panel, Segmented } from "@/components/page";
+import { api } from "@/components/use-api";
+import { PushSettings } from "@/components/push";
 
 function ProfileForm() {
   const { toast } = useToast();
-  const [isLoading, setIsLoading] = useState(false);
-  const { data: session } = useSession();
-
-  const form = useForm<z.infer<typeof profileSchema>>({
-    resolver: zodResolver(profileSchema),
-    defaultValues: {
-      name: "",
-      email: "",
-    },
-  });
-
-  useEffect(() => {
-    if (session?.user) {
-      form.reset({
-        name: session.user.name || "",
-        email: session.user.email || "",
-      });
-    }
-  }, [session, form]);
-
-  const onSubmit = async (values: z.infer<typeof profileSchema>) => {
-    setIsLoading(true);
-
-    if (!session?.user?.id) {
-      toast({ variant: "destructive", title: "Error", description: "You must be logged in." });
-      setIsLoading(false);
-      return;
-    }
-
+  const { data: session, update } = useSession();
+  const saved = session?.user?.name ?? "";
+  const [name, setName] = React.useState<string | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const value = name ?? saved;
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
     try {
-      // Simulate API call to update profile
-      await new Promise(resolve => setTimeout(resolve, 1000));
-
-      toast({ title: "Success", description: "Your profile has been updated." });
-
-    } catch (error) {
-      console.error("Profile Update Error:", error);
-      toast({
-        variant: "destructive",
-        title: "Update Failed",
-        description: "Could not update your profile. Please try again.",
-      });
+      await api("/api/me", { method: "PATCH", json: { name: value } });
+      await update();
+      setName(null);
+      toast({ title: "Profile saved" });
+    } catch (err: any) {
+      toast({ variant: "destructive", title: "Not saved", description: err.message });
     } finally {
-      setIsLoading(false);
+      setSaving(false);
     }
   };
-
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Profile</CardTitle>
-        <CardDescription>Update your personal information.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-            <FormField
-              control={form.control}
-              name="name"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Display Name</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Your name" {...field} disabled={isLoading} />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="email"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Email</FormLabel>
-                  <FormControl>
-                    <Input type="email" {...field} disabled />
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <div className="flex justify-end">
-              <Button type="submit" disabled={isLoading}>
-                {isLoading ? "Updating..." : "Update Profile"}
-              </Button>
-            </div>
-          </form>
-        </Form>
-      </CardContent>
-    </Card>
+    <Panel title="Profile" description="How colleagues see you.">
+      <form onSubmit={submit} className="space-y-4 p-4">
+        <div className="space-y-1.5"><FieldLabel htmlFor="p-name">Name</FieldLabel><Input id="p-name" autoComplete="name" required minLength={2} value={value} onChange={e => setName(e.target.value)} /></div>
+        <div className="space-y-1.5">
+          <FieldLabel htmlFor="p-email">Email</FieldLabel>
+          <Input id="p-email" value={session?.user?.email ?? ""} disabled />
+          <p className="text-[12px] text-muted-foreground">This is how you sign in. Ask HR if it needs to change.</p>
+        </div>
+        <div className="flex justify-end"><Button type="submit" disabled={saving || !value.trim() || value === saved}>{saving && <Loader2 className="animate-spin" />} Save</Button></div>
+      </form>
+    </Panel>
   );
 }
 
 function PasswordForm() {
   const { toast } = useToast();
-  const [isLoading, setIsLoading] = useState(false);
   const { data: session } = useSession();
-  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-
-  const form = useForm<z.infer<typeof passwordSchema>>({
-    resolver: zodResolver(passwordSchema),
-    defaultValues: {
-      currentPassword: "",
-      newPassword: "",
-      confirmPassword: "",
-    },
-  });
-
-  const onSubmit = async (values: z.infer<typeof passwordSchema>) => {
-    setIsLoading(true);
-
-    if (!session?.user || !session.user.email) {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: "You must be logged in to change your password.",
-      });
-      setIsLoading(false);
-      return;
-    }
-
+  const [f, setF] = React.useState({ current: "", next: "", confirm: "" });
+  const [error, setError] = React.useState<string | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (f.next.length < 8) return setError("Use at least 8 characters.");
+    if (f.next !== f.confirm) return setError("The new passwords don't match.");
+    setSaving(true);
     try {
-      // Simulate API call to replace old Firebase Auth update process
-      await new Promise(resolve => setTimeout(resolve, 1000));
-
-      toast({
-        title: "Success",
-        description: "Your password has been updated successfully.",
-      });
-      form.reset();
-
-    } catch (error) {
-      console.error("Password Change Error:", error);
-      toast({
-        variant: "destructive",
-        title: "Update Failed",
-        description: "Failed to update password. Please try again.",
-      });
+      await api("/api/me/password", { method: "POST", json: { currentPassword: f.current, newPassword: f.next } });
+      // Changing the password ends every session, so open a new one here.
+      await signIn("credentials", { redirect: false, email: session?.user?.email, password: f.next });
+      setF({ current: "", next: "", confirm: "" });
+      toast({ title: "Password changed", description: "Other devices are signed out within a few minutes." });
+    } catch (err: any) {
+      setError(err.message);
     } finally {
-      setIsLoading(false);
+      setSaving(false);
     }
   };
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Password</CardTitle>
-        <CardDescription>
-          Manage your account security and set a new password.
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Form {...form}>
-          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-            <FormField
-              control={form.control}
-              name="currentPassword"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Current Password</FormLabel>
-                  <FormControl>
-                    <div className="relative">
-                      <Input
-                        type={showCurrentPassword ? "text" : "password"}
-                        placeholder="••••••••"
-                        {...field}
-                        disabled={isLoading}
-                        className="pr-10"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowCurrentPassword((prev) => !prev)}
-                        className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground"
-                        disabled={isLoading}
-                      >
-                        {showCurrentPassword ? (
-                          <EyeOff className="h-5 w-5" />
-                        ) : (
-                          <Eye className="h-5 w-5" />
-                        )}
-                      </button>
-                    </div>
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="newPassword"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>New Password</FormLabel>
-                  <FormControl>
-                    <div className="relative">
-                      <Input
-                        type={showNewPassword ? "text" : "password"}
-                        placeholder="••••••••"
-                        {...field}
-                        disabled={isLoading}
-                        className="pr-10"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowNewPassword((prev) => !prev)}
-                        className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground"
-                        disabled={isLoading}
-                      >
-                        {showNewPassword ? (
-                          <EyeOff className="h-5 w-5" />
-                        ) : (
-                          <Eye className="h-5 w-f" />
-                        )}
-                      </button>
-                    </div>
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="confirmPassword"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Confirm New Password</FormLabel>
-                  <FormControl>
-                    <div className="relative">
-                      <Input
-                        type={showConfirmPassword ? "text" : "password"}
-                        placeholder="••••••••"
-                        {...field}
-                        disabled={isLoading}
-                        className="pr-10"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowConfirmPassword((prev) => !prev)}
-                        className="absolute inset-y-0 right-0 flex items-center pr-3 text-muted-foreground"
-                        disabled={isLoading}
-                      >
-                        {showConfirmPassword ? (
-                          <EyeOff className="h-5 w-5" />
-                        ) : (
-                          <Eye className="h-5 w-5" />
-                        )}
-                      </button>
-                    </div>
-                  </FormControl>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <div className="flex justify-end">
-              <Button type="submit" disabled={isLoading}>
-                {isLoading ? "Updating..." : "Change Password"}
-              </Button>
-            </div>
-          </form>
-        </Form>
-      </CardContent>
-    </Card>
+  const field = (id: keyof typeof f, label: string, autoComplete: string) => (
+    <div className="space-y-1.5"><FieldLabel htmlFor={`pw-${id}`}>{label}</FieldLabel><Input id={`pw-${id}`} type="password" required autoComplete={autoComplete} value={f[id]} onChange={e => setF({ ...f, [id]: e.target.value })} /></div>
   );
-}
-
-function ApplicationSettings() {
-  const { showExportFooter } = useRotaStore();
-  const { toggleShowExportFooter } = useRotaStoreActions();
-
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Application Settings</CardTitle>
-        <CardDescription>Control global application behavior and preferences.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className="flex items-center justify-between space-x-2">
-          <Label htmlFor="export-footer-toggle" className="flex flex-col space-y-1">
-            <span>Show Footer on Exported Images</span>
-            <span className="font-normal leading-snug text-muted-foreground">
-              Include the footer on exported images.
-            </span>
-          </Label>
-          <Switch
-            id="export-footer-toggle"
-            checked={showExportFooter}
-            onCheckedChange={toggleShowExportFooter}
-          />
+    <Panel title="Password" description="If you only sign in with Google or Microsoft, use the reset link to add one.">
+      <form onSubmit={submit} className="space-y-4 p-4">
+        {field("current", "Current password", "current-password")}
+        <div className="grid gap-4 sm:grid-cols-2">{field("next", "New password", "new-password")}{field("confirm", "Confirm new password", "new-password")}</div>
+        {error && <p role="alert" className="text-[13px] text-destructive">{error}</p>}
+        <div className="flex items-center justify-between gap-3">
+          <Link href="/forgot-password" className="text-[13px] text-primary hover:underline">Email me a reset link</Link>
+          <Button type="submit" disabled={saving}>{saving && <Loader2 className="animate-spin" />} Change password</Button>
         </div>
-      </CardContent>
-    </Card>
+      </form>
+    </Panel>
   );
 }
 
+function Appearance() {
+  const { theme, setTheme } = useTheme();
+  const [mounted, setMounted] = React.useState(false);
+  React.useEffect(() => setMounted(true), []);
+  return (
+    <Panel title="Appearance" description="Applies to this device.">
+      <div className="flex min-h-14 items-center justify-between gap-4 px-4 py-3">
+        <p className="text-[13px]">Theme</p>
+        {mounted && (
+          <Segmented
+            value={(theme as "light" | "dark" | "system") ?? "light"}
+            onChange={setTheme}
+            options={[{ value: "light", label: "Light", icon: Sun }, { value: "dark", label: "Dark", icon: Moon }, { value: "system", label: "System", icon: Monitor }]}
+          />
+        )}
+      </div>
+    </Panel>
+  );
+}
 
 export default function SettingsPage() {
   return (
-    <div className="space-y-8 max-w-2xl mx-auto">
-      <div>
-        <h1 className="text-3xl font-bold">Settings</h1>
-        <p className="text-muted-foreground">Manage your account and application settings.</p>
-      </div>
+    <div className="mx-auto max-w-2xl space-y-5">
+      <PageHeader title="Settings" description="Your profile, password and preferences." />
       <ProfileForm />
       <PasswordForm />
-      <Separator />
-      <ApplicationSettings />
+      <Appearance />
+      <PushSettings />
+      <Panel title="Your data" description="Everything DeltaPro holds about you, including payslips, attendance and leave.">
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <p className="text-[13px] text-muted-foreground">The file has personal details, so keep it somewhere safe. Bank and tax numbers are left out.</p>
+          <Button asChild variant="outline"><a href="/api/privacy/export"><Download /> Download</a></Button>
+        </div>
+      </Panel>
     </div>
   );
 }

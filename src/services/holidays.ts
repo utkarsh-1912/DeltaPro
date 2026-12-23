@@ -1,48 +1,48 @@
 import { prisma } from "@/lib/prisma";
 import { audit } from "@/lib/activity";
 import { HttpError, isPeopleAdmin, type SessionUser } from "@/lib/api";
-import { toUtcDay, ymd } from "./shared";
+import { isCountry } from "@/lib/region";
+import { recountLeave } from "./leave";
+import { orgRegion } from "./region";
+import { parseDay } from "./shared";
 
-/** Non-optional holidays between two UTC days (inclusive), as yyyy-MM-dd strings. */
-export async function holidaySet(start: Date, end: Date): Promise<Set<string>> {
-    const rows = await prisma.holiday.findMany({ where: { optional: false, date: { gte: start, lte: end } }, select: { date: true } });
-    return new Set(rows.map(r => ymd(r.date)));
-}
-
-/** Working days: Monday–Friday, excluding the organization's non-optional holidays. */
-export async function workingDaysBetween(start: Date, end: Date): Promise<number> {
-    const holidays = await holidaySet(start, end);
-    let count = 0;
-    for (let t = start.getTime(); t <= end.getTime(); t += 86400000) {
-        const d = new Date(t);
-        const dow = d.getUTCDay();
-        if (dow !== 0 && dow !== 6 && !holidays.has(ymd(d))) count++;
-    }
-    return count;
-}
-
-export const listHolidays = (year: number) =>
+/** A year's holidays. With a country, only those its people get: everyone's and that country's. */
+export const listHolidays = (year: number, country?: string) =>
     prisma.holiday.findMany({
-        where: { date: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) } },
-        orderBy: { date: "asc" },
+        where: { date: { gte: new Date(Date.UTC(year, 0, 1)), lt: new Date(Date.UTC(year + 1, 0, 1)) }, ...(country ? { country: { in: ["", country] } } : {}) },
+        orderBy: [{ date: "asc" }, { country: "asc" }],
     });
 
-export async function addHolidays(actor: SessionUser, items: { date: string; name: string; optional?: boolean }[]) {
+export type HolidayInput = { date: string; name: string; country?: string; optional?: boolean };
+
+/** Adds holidays. One already on the same date for the same people is replaced. */
+export async function addHolidays(actor: SessionUser, items: HolidayInput[]) {
     if (!isPeopleAdmin(actor)) throw new HttpError(403, "Only HR or an admin can manage holidays.");
-    const created = [];
+    const rows = new Map<string, { date: Date; name: string; country: string; optional: boolean }>();
     for (const item of items) {
-        const date = toUtcDay(item.date);
-        created.push(await prisma.holiday.upsert({
-            where: { organizationId_date: { organizationId: actor.organizationId, date } },
-            create: { date, name: item.name.trim(), optional: !!item.optional },
-            update: { name: item.name.trim(), optional: !!item.optional },
-        }));
+        const country = item.country ?? "";
+        if (country && !isCountry(country)) throw new HttpError(400, "Choose a country from the list.");
+        rows.set(`${item.date}|${country}`, { date: parseDay(item.date), name: item.name.trim(), country, optional: !!item.optional });
     }
-    await audit(prisma, actor.id, "holidays.updated", "Holiday", "bulk", { count: created.length });
-    return created;
+    const data = [...rows.values()];
+    const region = await orgRegion();
+    const recounted = await prisma.$transaction(async tx => {
+        await tx.holiday.deleteMany({ where: { OR: data.map(({ date, country }) => ({ date, country })) } });
+        await tx.holiday.createMany({ data, skipDuplicates: true });
+        await audit(tx, actor.id, "holidays.updated", "Holiday", "bulk", { count: data.length });
+        return recountLeave(tx, actor, data.map(d => d.date), region);
+    }, { timeout: 30_000 });
+    return { saved: data.length, recounted };
 }
 
 export async function deleteHoliday(actor: SessionUser, id: string) {
     if (!isPeopleAdmin(actor)) throw new HttpError(403, "Only HR or an admin can manage holidays.");
-    await prisma.holiday.delete({ where: { id } });
+    const holiday = await prisma.holiday.findUnique({ where: { id } });
+    if (!holiday) throw new HttpError(404, "This holiday was already deleted.");
+    const region = await orgRegion();
+    return prisma.$transaction(async tx => {
+        if (!(await tx.holiday.deleteMany({ where: { id } })).count) throw new HttpError(404, "This holiday was already deleted.");
+        await audit(tx, actor.id, "holidays.deleted", "Holiday", id, { name: holiday.name, date: holiday.date.toISOString().slice(0, 10), country: holiday.country });
+        return { recounted: await recountLeave(tx, actor, [holiday.date], region) };
+    }, { timeout: 30_000 });
 }

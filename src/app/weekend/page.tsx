@@ -1,159 +1,158 @@
-
 "use client";
 
 import * as React from "react";
-import { useRotaStore } from "@/lib/store";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
-import {
-  format,
-  parseISO,
-  eachWeekendOfInterval,
-  isWithinInterval,
-  isSaturday,
-  addDays,
-} from "date-fns";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { ArrowRightLeft, CalendarDays } from "lucide-react";
+import Link from "next/link";
+import { ArrowLeftRight, CalendarRange, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SwapWeekendDialog } from "@/components/swap-weekend-dialog";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useToast } from "@/hooks/use-toast";
+import { EmptyState, FieldLabel, PageHeader, PageSkeleton, Panel, PersonAvatar, StatusPill } from "@/components/page";
+import { api } from "@/components/use-api";
+import { NoTeams, RotaPicker, RotaStatus, TeamPicker, useScheduling, type RotaView } from "@/components/scheduling/shared";
+import { useRegion } from "@/components/region";
 
-export default function WeekendRotaPage() {
-  const { weekendRotas, teamMembers, generationHistory, activeGenerationId } =
-    useRotaStore();
-  const [selectedGenerationId, setSelectedGenerationId] =
-    React.useState<string | null>(activeGenerationId);
-  const [isSwapDialogOpen, setSwapDialogOpen] = React.useState(false);
-
-  const selectedGeneration = React.useMemo(
-    () => generationHistory.find((g) => g.id === selectedGenerationId),
-    [generationHistory, selectedGenerationId]
-  );
-
-  const memberMap = React.useMemo(
-    () => new Map(teamMembers.map((m) => [m.id, m])),
-    [teamMembers]
-  );
-  
-  const sortedHistory = React.useMemo(() =>
-    [...generationHistory].sort((a, b) => parseISO(b.startDate).getTime() - parseISO(a.startDate).getTime()),
-    [generationHistory]
-  );
-
-  const rotaForPeriod = React.useMemo(() => {
-    if (!selectedGeneration) return null;
-    const periodRotas = weekendRotas.filter(rota => rota.generationId === selectedGeneration.id);
-    
-    if (periodRotas.length > 0) {
-        return periodRotas.sort((a,b) => parseISO(a.date).getTime() - parseISO(b.date).getTime());
+function WeekendSwap({ rota, onClose, onSaved }: { rota: RotaView; onClose: () => void; onSaved: () => void }) {
+  const { toast } = useToast();
+  const [a, setA] = React.useState("");
+  const [b, setB] = React.useState("");
+  const [saving, setSaving] = React.useState(false);
+  const count = (id: string) => rota.weekend.filter(w => w.memberId === id).length;
+  const save = async () => {
+    setSaving(true);
+    try {
+      await api(`/api/scheduling/rotas/${rota.id}/swap`, { method: "POST", json: { kind: "WEEKEND", memberId1: a, memberId2: b } });
+      toast({ title: "Weekend cover swapped" });
+      onSaved();
+    } catch (e: any) {
+      toast({ variant: "destructive", title: "Couldn’t swap", description: e.message });
+    } finally {
+      setSaving(false);
     }
-    return null;
-  }, [weekendRotas, selectedGeneration]);
+  };
+  return (
+    <Dialog open onOpenChange={o => !o && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader><DialogTitle>Swap weekend cover</DialogTitle><DialogDescription>Every weekend date of the first person moves to the second, and the other way round.</DialogDescription></DialogHeader>
+        {[["Person who is covered", a, setA, b], ["Person covering", b, setB, a]].map(([label, value, set, other]) => (
+          <div key={label as string} className="space-y-1.5">
+            <FieldLabel>{label as string}</FieldLabel>
+            <Select value={value as string} onValueChange={set as (v: string) => void}>
+              <SelectTrigger><SelectValue placeholder="Pick a person" /></SelectTrigger>
+              <SelectContent>{rota.members.filter(m => m.id !== other).map(m => <SelectItem key={m.id} value={m.id}>{m.name} · {count(m.id)} date(s)</SelectItem>)}</SelectContent>
+            </Select>
+          </div>
+        ))}
+        <DialogFooter><Button variant="ghost" onClick={onClose}>Cancel</Button><Button disabled={!a || !b || saving} onClick={save}>{saving && <Loader2 className="animate-spin" />} Swap</Button></DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
+function WeekendScreen() {
+  const fmt = useRegion();
+  const { toast } = useToast();
+  const { sel, board, rota, activeId } = useScheduling();
+  const [swap, setSwap] = React.useState(false);
+  const [savingDate, setSavingDate] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    // When the active rota changes elsewhere, update the selection here
-    if (activeGenerationId && !selectedGenerationId) {
-        setSelectedGenerationId(activeGenerationId);
+  if (board.loading && !board.data) return <PageSkeleton />;
+  const b = board.data;
+  if (!b?.team) return <div className="space-y-5"><PageHeader title="Weekend cover" /><NoTeams /></div>;
+  const r = rota.data;
+  const name = (id: string) => r?.members.find(m => m.id === id)?.name ?? "Former member";
+  const t = fmt.today();
+
+  const reassign = async (date: string, memberId: string) => {
+    if (!r) return;
+    setSavingDate(date);
+    try {
+      await api(`/api/scheduling/rotas/${r.id}/weekend`, { method: "POST", json: { date, memberId } });
+      rota.reload();
+    } catch (e: any) {
+      toast({ variant: "destructive", title: "Not saved", description: e.message });
+    } finally {
+      setSavingDate(null);
     }
-  }, [activeGenerationId, selectedGenerationId]);
+  };
+
+  const tally = r ? r.members.map(m => ({ m, n: r.weekend.filter(w => w.memberId === m.id).length })).filter(x => !x.m.fixedShiftId).sort((x, y) => y.n - x.n) : [];
+  const max = Math.max(1, ...tally.map(x => x.n));
 
   return (
-    <>
-    <Card className="m-4 sm:m-6">
-      <CardHeader className="flex flex-col sm:flex-row items-start justify-between gap-4">
-        <div>
-          <CardTitle>Weekend Rota</CardTitle>
-          <CardDescription>
-            View the sequential rota for weekend duties for a selected rota period.
-          </CardDescription>
-          <div className="pt-4">
-              <Select value={selectedGenerationId || ""} onValueChange={setSelectedGenerationId}>
-                  <SelectTrigger className="w-full sm:w-[280px]">
-                      <SelectValue placeholder="Select a rota period" />
-                  </SelectTrigger>
-                  <SelectContent>
-                      {sortedHistory.map(gen => (
-                          <SelectItem key={gen.id} value={gen.id}>
-                              {format(parseISO(gen.startDate), 'd MMM')} - {format(parseISO(gen.endDate), 'd MMM yyyy')}
-                          </SelectItem>
-                      ))}
-                  </SelectContent>
-              </Select>
-            </div>
+    <div className="space-y-5">
+      <PageHeader
+        title="Weekend cover"
+        description="One person at a time covers the team’s days off. The rotation carries on from the last rota, so it never restarts with the same person."
+        actions={<>
+          <TeamPicker board={b} value={b.team.id} onChange={id => sel.set({ team: id, rota: null })} />
+          <RotaPicker rotas={b.rotas} value={activeId} onChange={id => sel.set({ rota: id })} />
+          {b.canManage && r && r.weekend.length > 0 && <Button variant="outline" onClick={() => setSwap(true)}><ArrowLeftRight /> Swap</Button>}
+        </>}
+      />
+      {!r ? (
+        <div className="surface"><EmptyState icon={CalendarRange} title="No rota yet" description="Weekend cover is created with each rota." action={b.canManage ? <Button asChild><Link href="/rota?generate=1">Generate a rota</Link></Button> : undefined} /></div>
+      ) : (
+        <div className="grid gap-5 lg:grid-cols-[1fr_320px]">
+          <Panel title={<span className="flex items-center gap-2">{fmt.range(r.startDate, r.endDate)} <RotaStatus rota={r} /></span>} description={`${r.weekend.length} weekend date(s)`}>
+            {r.weekend.length === 0 ? (
+              <EmptyState title="No cover days in this period" description="Pick which days off need someone in Workforce setup, under Teams. It applies to the next rota." />
+            ) : (
+              <ul className="divide-y">
+                {r.weekend.map(w => {
+                  const days = Math.round((Date.parse(w.date) - Date.parse(t)) / 86400000);
+                  return (
+                    <li key={w.id} className="flex flex-wrap items-center gap-4 px-4 py-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13.5px] font-medium">{fmt.day(w.date, "weekday")}</p>
+                        <p className="text-[12px] text-muted-foreground">{days < 0 ? "Done" : days === 0 ? "Today" : `In ${days} day${days > 1 ? "s" : ""}`}</p>
+                      </div>
+                      {b.canManage && days >= 0 ? (
+                        <div className="flex items-center gap-2">
+                          {savingDate === w.date && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+                          <Select value={w.memberId} onValueChange={v => reassign(w.date, v)}>
+                            <SelectTrigger className="w-[200px]"><SelectValue /></SelectTrigger>
+                            <SelectContent>{r.members.map(m => <SelectItem key={m.id} value={m.id}>{m.name}</SelectItem>)}</SelectContent>
+                          </Select>
+                        </div>
+                      ) : (
+                        <span className="flex items-center gap-2 text-[13px]"><PersonAvatar name={name(w.memberId)} size="xs" />{name(w.memberId)}</span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Panel>
+          <div className="space-y-5">
+            <Panel title="Load this period" description="People with a fixed shift are not in the weekend rotation.">
+              <ul className="space-y-2.5 p-4">
+                {tally.map(({ m, n }) => (
+                  <li key={m.id} className="text-[13px]">
+                    <div className="flex justify-between"><span>{m.name}</span><span className="tabular text-muted-foreground">{n}</span></div>
+                    <div className="mt-1 h-1.5 rounded-full bg-muted"><div className="h-full rounded-full bg-primary" style={{ width: `${(n / max) * 100}%` }} /></div>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+            {r.weekendSwaps.length > 0 && (
+              <Panel title="Weekend swaps">
+                <ul className="divide-y">{r.weekendSwaps.map((s, i) => (
+                  <li key={i} className="flex items-center justify-between px-4 py-2.5 text-[13px]">
+                    <span>{name(s.memberId2)} covered {name(s.memberId1)}</span>
+                    <StatusPill status={s.neutralized ? "DONE" : "PENDING"} label={s.neutralized ? "Paid back" : "Owed"} />
+                  </li>
+                ))}</ul>
+              </Panel>
+            )}
+          </div>
         </div>
-        <Button variant="outline" onClick={() => setSwapDialogOpen(true)} disabled={!rotaForPeriod}>
-          <ArrowRightLeft className="mr-2 h-4 w-4" />
-          Swap Weekend
-        </Button>
-      </CardHeader>
-      <CardContent>
-        {selectedGeneration ? (
-          rotaForPeriod ? (
-            <div className="overflow-x-auto rounded-lg border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Weekend</TableHead>
-                    <TableHead>Assigned Member</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rotaForPeriod.map((rota) => (
-                    <TableRow key={rota.date}>
-                      <TableCell className="font-medium">
-                        {format(parseISO(rota.date), "d MMM")} - {format(addDays(parseISO(rota.date), 1), "d MMM yyyy")}
-                      </TableCell>
-                      <TableCell>
-                        {memberMap.get(rota.memberId)?.name || "Unknown Member"}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          ) : (
-            <div className="text-center text-muted-foreground py-12 flex flex-col items-center gap-4">
-              <CalendarDays className="h-10 w-10 text-muted-foreground" />
-              <p>
-                No weekend rota generated for this period.
-              </p>
-            </div>
-          )
-        ) : (
-             <div className="text-center text-muted-foreground py-12 flex flex-col items-center gap-4">
-                <CalendarDays className="h-10 w-10 text-muted-foreground" />
-                <p>Select a rota period to view the weekend rota.</p>
-            </div>
-        )}
-      </CardContent>
-    </Card>
-    {selectedGeneration && (
-        <SwapWeekendDialog
-            open={isSwapDialogOpen}
-            onOpenChange={setSwapDialogOpen}
-            generationId={selectedGeneration.id}
-        />
-    )}
-    </>
+      )}
+      {swap && r && <WeekendSwap rota={r} onClose={() => setSwap(false)} onSaved={() => { setSwap(false); rota.reload(); }} />}
+    </div>
   );
+}
+
+export default function WeekendPage() {
+  return <React.Suspense fallback={<PageSkeleton />}><WeekendScreen /></React.Suspense>;
 }

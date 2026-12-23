@@ -10,8 +10,9 @@ import { githubConnector } from "./connectors/github";
 import { bambooHrConnector, hrisWebhookConnector } from "./connectors/hris";
 import { deviceConnector, scimConnector } from "./connectors/inbound-only";
 import { zohoPeopleConnector } from "./connectors/zoho";
+import { pluginConnector } from "./connectors/plugin";
 
-export const CONNECTORS: Connector[] = [
+const CONNECTORS: Connector[] = [
     slackConnector,
     teamsConnector,
     emailConnector,
@@ -25,29 +26,13 @@ export const CONNECTORS: Connector[] = [
     deviceConnector,
     scimConnector,
     webhookConnector,
+    pluginConnector,
 ];
 
 const byProvider = new Map(CONNECTORS.map(c => [c.provider, c]));
 
 export function getConnector(provider: string): Connector | undefined {
     return byProvider.get(provider);
-}
-
-/** What the admin UI needs to render the add/edit form. */
-export function catalog() {
-    return CONNECTORS.map(c => ({
-        provider: c.provider,
-        name: c.name,
-        category: c.category,
-        description: c.description,
-        fields: c.fields,
-        supportedEvents: c.supportedEvents,
-        defaultEvents: c.defaultEvents,
-        inbound: !!c.inbound,
-        outbound: !!c.handle,
-        pull: !!c.pullSync,
-        oauth: c.oauth ? c.oauth.available() : false,
-    }));
 }
 
 export function subscribes(connector: Connector, events: string[], type: string): boolean {

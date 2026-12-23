@@ -1,3 +1,4 @@
+import { orgRegion } from "@/services/region";
 import { failure, http, networkFailure, readBody } from "../http";
 import type { Connector, ConnectorContext } from "../types";
 import { applyPlan, planCalendar, timedEnd, type CalendarItem } from "./calendar-common";
@@ -57,12 +58,10 @@ function toGraph(item: CalendarItem, tz: string) {
 export const outlookConnector: Connector = {
     provider: "outlook",
     name: "Outlook / Microsoft 365",
-    category: "Calendar",
-    description: "Add approved leave (shown as out of office) and rota shifts to an Outlook calendar through Microsoft Graph.",
     fields: [
         { key: "mailbox", label: "Mailbox", type: "text", scope: "config", placeholder: "team-calendar@yourcompany.com", help: "Leave empty to use the connected account's own calendar." },
         { key: "calendarId", label: "Calendar ID", type: "text", scope: "config", help: "Optional. Defaults to the mailbox's main calendar." },
-        { key: "timeZone", label: "Time zone", type: "text", scope: "config", default: "India Standard Time", help: "Windows or IANA time zone name." },
+        { key: "timeZone", label: "Time zone", type: "text", scope: "config", placeholder: "Europe/Lisbon", help: "A Windows or IANA name. Leave empty to use your organization's time zone." },
         { key: "syncLeave", label: "Sync approved leave", type: "boolean", scope: "config", default: true },
         { key: "syncShifts", label: "Sync rota shifts", type: "boolean", scope: "config", default: true },
         { key: "inviteAttendees", label: "Invite the employee to each event", type: "boolean", scope: "config", default: false },
@@ -88,7 +87,7 @@ export const outlookConnector: Connector = {
     },
     async handle(event, ctx) {
         const plan = planCalendar(event, ctx.integration.config);
-        const tz = ctx.integration.config.timeZone || "UTC";
+        const tz = ctx.integration.config.timeZone || (await orgRegion()).timezone;
         try {
             const headers = { Authorization: `Bearer ${await token(ctx)}`, "Content-Type": "application/json" };
             const path = eventsPath(ctx.integration.config);

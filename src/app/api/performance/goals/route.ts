@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { parseBody, route } from "@/lib/api";
+import { pageInput } from "@/lib/paging";
 import { createGoal, listGoals } from "@/services/performance";
 
 export const dynamic = "force-dynamic";
 
-/** ?scope=mine|team|company&ownerId=…&cycleId=… */
+/** ?scope=mine|team|company&ownerId=…&cycleId=… &cursor &limit */
 export const GET = route(async ({ req, user }) => {
     const p = new URL(req.url).searchParams;
-    return listGoals(user, { scope: p.get("scope"), ownerId: p.get("ownerId"), cycleId: p.get("cycleId") });
+    return listGoals(user, { scope: p.get("scope"), ownerId: p.get("ownerId"), cycleId: p.get("cycleId") }, pageInput(req.url));
 }, { feature: "performance" });
 
 const schema = z.object({

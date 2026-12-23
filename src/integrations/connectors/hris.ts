@@ -22,28 +22,27 @@ function employeeCommand(e: any): DomainCommand | null {
 }
 
 /**
- * Generic HRIS connector for systems that can send and receive webhooks
- * (Keka, Darwinbox, Zoho People, HiBob, custom HR apps).
+ * For HR systems that can send and receive webhooks
+ * (Personio, HiBob, Keka, custom HR apps).
  */
 export const hrisWebhookConnector: Connector = {
     provider: "hris_webhook",
-    name: "HRIS (webhook)",
-    category: "HR & payroll",
-    description: "Receive employee joins, changes and exits from any HR system; send approved leave and attendance back.",
+    name: "HR system",
     fields: [
-        { key: "outboundUrl", label: "Send DeltaPro events to", type: "url", scope: "config", help: "Optional. Your HRIS or middleware endpoint for leave and attendance events." },
-        { key: "secret", label: "Shared secret", type: "secret", scope: "credentials", required: true, help: "Inbound: send X-Signature = hex HMAC-SHA256(body). Outbound: we sign with X-DeltaPro-Signature." },
+        { key: "outboundUrl", label: "Send DeltaPro events to", type: "url", scope: "config", help: "Optional. The address that takes leave and attendance events." },
+        { key: "secret", label: "Shared secret", type: "secret", scope: "credentials", required: true, help: "Your system signs what it sends: X-Signature is the hex HMAC-SHA256 of the body. DeltaPro signs what it sends in X-DeltaPro-Signature." },
     ],
     supportedEvents: ["leave.approved", "leave.cancelled", "attendance.clocked_out", "attendance.auto_logged_out", "attendance.regularization_decided"],
     defaultEvents: ["leave.approved", "leave.cancelled"],
     inbound: true,
     async handle(event, ctx) {
         if (!ctx.integration.config.outboundUrl) return { ok: true, skipped: true, note: "No outbound URL configured." };
-        return postSigned(ctx.integration.config.outboundUrl, ctx.credentials.secret, event, "HRIS");
+        return postSigned(ctx.integration.config.outboundUrl, ctx.credentials.secret, event, "HR system");
     },
     async verify(req, ctx) {
+        if (!ctx.credentials.secret) return false;
         const sig = (req.headers.get("x-signature") || "").replace(/^sha256=/, "");
-        return safeEqual(sig, hmacHex(ctx.credentials.secret || "", req.rawBody));
+        return safeEqual(sig, hmacHex(ctx.credentials.secret, req.rawBody));
     },
     async receive(req) {
         // Accepts { event, id, employee } or { employees: [...] } or a bare array of employees.
@@ -63,8 +62,6 @@ export const hrisWebhookConnector: Connector = {
 export const bambooHrConnector: Connector = {
     provider: "bamboohr",
     name: "BambooHR",
-    category: "HR & payroll",
-    description: "Pull the employee directory every sync run: new hires get accounts, profile fields stay current.",
     fields: [
         { key: "subdomain", label: "Company subdomain", type: "text", scope: "config", required: true, placeholder: "yourcompany", help: "From yourcompany.bamboohr.com" },
         { key: "apiKey", label: "API key", type: "secret", scope: "credentials", required: true },

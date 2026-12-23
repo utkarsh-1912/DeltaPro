@@ -15,9 +15,6 @@ const OutputSchema = z.object({
     risks: z.array(z.string()).describe("Understaffed shifts, consecutive extreme shifts, or other concerns. Empty if none."),
 });
 
-export type ExplainRotaInput = z.infer<typeof InputSchema>;
-export type ExplainRotaOutput = z.infer<typeof OutputSchema>;
-
 export const explainRotaFlow = ai.defineFlow(
     { name: "explainRota", inputSchema: InputSchema, outputSchema: OutputSchema },
     async input => {

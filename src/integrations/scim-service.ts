@@ -1,10 +1,12 @@
 import { prisma, rootPrisma } from "@/lib/prisma";
 import { HttpError } from "@/lib/errors";
+import { log } from "@/lib/log";
 import { runAsSystem, runWithTenant } from "@/server/context";
 import { hasFeature } from "@/server/plans";
 import { getOrganization } from "@/services/organizations";
 import { createEmployee, updateEmployee } from "@/services/users";
 import { decryptJson, safeEqual } from "./crypto";
+import { reconcileInstalls } from "./plugins/installs";
 import { SCIM_LIST, applyPatchOps, fromScimUser, scimError, scimJson, toScimUser } from "./scim";
 
 const INCLUDE = { profile: true } as const;
@@ -22,12 +24,15 @@ export async function scimRequest(req: Request, fn: (origin: string) => Promise<
             return all.find(i => safeEqual(decryptJson(i.credentials).token, token));
         });
         if (!integration?.organizationId) throw new HttpError(401, "Invalid bearer token");
+        await reconcileInstalls(integration.organizationId);
+        if (!(await runAsSystem(() => rootPrisma.integration.count({ where: { id: integration.id, enabled: true } })))) throw new HttpError(403, "This plugin waits for an admin to agree to its update.");
         const org = await getOrganization(integration.organizationId);
-        if (!org || !hasFeature(org.plan, "integrations.advanced")) throw new HttpError(403, "SCIM provisioning needs the Enterprise plan.");
+        if (org?.status !== "ACTIVE") throw new HttpError(403, "This organization is not active.");
+        if (!hasFeature(org.plan, "integrations.advanced")) throw new HttpError(403, "SCIM provisioning needs the Enterprise plan.");
         return await runWithTenant(org.id, () => fn(integration.id));
     } catch (e) {
         if (e instanceof HttpError) return scimError(e.status, e.message);
-        console.error(e);
+        log.error("scim.failed", e);
         return scimError(500, "Internal error");
     }
 }

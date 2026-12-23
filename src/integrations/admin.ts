@@ -3,20 +3,47 @@ import { prisma } from "@/lib/prisma";
 import { HttpError } from "@/lib/api";
 import { buildContext } from "./context";
 import { decryptJson, encryptJson, maskSecret } from "./crypto";
+import { checkUrl } from "./safe-fetch";
 import { EVENT_TYPES, type DomainEvent } from "./events";
 import { appBaseUrl } from "./http";
 import { executeCommands } from "./commands";
+import { PRIVATE_PROVIDER } from "./connectors/plugin";
+import { reconcileInstalls } from "./plugins/installs";
+import type { PluginManifest } from "./plugins/manifest";
 import { getConnector } from "./registry";
-import type { DeliveryResult } from "./types";
+import type { Connector, DeliveryResult } from "./types";
+
+/** What a connection can be set up with. */
+type Setup = Pick<Connector, "name" | "fields" | "supportedEvents" | "defaultEvents" | "oauth">;
+
+export function setupOf(provider: string): Setup {
+    const connector = getConnector(provider);
+    if (!connector || provider === PRIVATE_PROVIDER) throw new HttpError(400, "Unknown plugin.");
+    return connector;
+}
+
+/** A private plugin's settings come from its manifest, and its events are fixed by it. */
+export function setupFromManifest(m: PluginManifest): Setup {
+    const events = m.events.map(e => e.type) as DomainEvent["type"][];
+    return { name: m.name, fields: m.settings, supportedEvents: events, defaultEvents: events };
+}
+
+export async function setupFor(i: Integration): Promise<Setup> {
+    if (i.provider !== PRIVATE_PROVIDER) return setupOf(i.provider);
+    const install = await prisma.pluginInstall.findFirst({ where: { integrationId: i.id }, select: { manifest: true } });
+    if (!install) throw new HttpError(404, "This plugin was removed.");
+    return setupFromManifest(install.manifest as unknown as PluginManifest);
+}
 
 /** Integration as the admin UI sees it: secrets masked, webhook URL and delivery health included. */
 export async function serializeIntegration(i: Integration) {
     const connector = getConnector(i.provider);
+    const setup = await setupFor(i);
     const creds = (() => {
         try { return decryptJson(i.credentials); } catch { return {}; }
     })();
     const credentialsSet: Record<string, string> = {};
-    for (const f of connector?.fields.filter(f => f.scope === "credentials") ?? []) {
+    for (const f of setup.fields.filter(f => f.scope === "credentials")) {
         if (creds[f.key]) credentialsSet[f.key] = f.type === "secret" ? maskSecret(creds[f.key]) : String(creds[f.key]);
     }
     if (creds.refresh_token || creds.botToken) credentialsSet.__oauth = "connected";
@@ -45,10 +72,12 @@ export async function serializeIntegration(i: Integration) {
     };
 }
 
-/** Validate config and credentials against the connector's field list. */
-export function validateFields(provider: string, config: Record<string, any>, credentials: Record<string, any>, existingCreds: Record<string, any> = {}) {
-    const connector = getConnector(provider);
-    if (!connector) throw new HttpError(400, `Unknown provider ${provider}`);
+function assertUrl(value: unknown, label: string) {
+    try { checkUrl(String(value)); } catch (e) { throw new HttpError(400, `${label}: ${e instanceof Error ? e.message : "invalid address"}`); }
+}
+
+/** Checks settings and secrets against the field list. Anything that isn't a field is dropped. */
+export function validateFields(connector: Setup, config: Record<string, any>, credentials: Record<string, any>, existingCreds: Record<string, any> = {}) {
     const cleanConfig: Record<string, any> = {};
     const mergedCreds: Record<string, any> = { ...existingCreds };
     for (const f of connector.fields) {
@@ -56,10 +85,16 @@ export function validateFields(provider: string, config: Record<string, any>, cr
             const v = config[f.key] ?? f.default;
             if (v !== undefined && v !== "") cleanConfig[f.key] = f.type === "boolean" ? v === true || v === "true" : f.type === "number" ? Number(v) : v;
             if (f.required && (cleanConfig[f.key] === undefined || cleanConfig[f.key] === "")) throw new HttpError(400, `${f.label} is required.`);
-            if (f.type === "url" && cleanConfig[f.key] && !/^https?:\/\//.test(cleanConfig[f.key])) throw new HttpError(400, `${f.label} must be an http(s) URL.`);
+            const value = cleanConfig[f.key];
+            if (value === undefined) continue;
+            if (typeof value === "object" || String(value).length > 4000) throw new HttpError(400, `${f.label} is too long or not text.`);
+            if (f.type === "number" && !Number.isFinite(value)) throw new HttpError(400, `${f.label} must be a number.`);
+            if (f.type === "select" && f.options && !f.options.some(o => o.value === value)) throw new HttpError(400, `Choose one of the options for ${f.label}.`);
+            if (f.type === "url") assertUrl(value, f.label);
         } else {
             const v = credentials[f.key];
             if (v === null) delete mergedCreds[f.key];
+            else if (typeof v === "string" && v.length > 4000) throw new HttpError(400, `${f.label} is too long.`);
             else if (typeof v === "string" && v.trim() !== "") mergedCreds[f.key] = v.trim();
             const oauthCovers = connector.oauth?.available() && (mergedCreds.refresh_token || mergedCreds.botToken);
             if (f.required && !mergedCreds[f.key] && !oauthCovers) throw new HttpError(400, `${f.label} is required.`);
@@ -68,8 +103,7 @@ export function validateFields(provider: string, config: Record<string, any>, cr
     return { config: cleanConfig, credentials: mergedCreds };
 }
 
-export function validateEvents(provider: string, events: string[] | undefined): string[] {
-    const connector = getConnector(provider)!;
+export function validateEvents(connector: Setup, events: string[] | undefined): string[] {
     const list = events ?? connector.defaultEvents;
     const allowed = connector.supportedEvents === "*" ? [...EVENT_TYPES, "*"] : connector.supportedEvents;
     const bad = list.filter(e => !(allowed as string[]).includes(e));
@@ -100,8 +134,10 @@ export async function testIntegration(i: Integration, recipient?: string | null)
     return connector.handle(event, ctx);
 }
 
-/** Pull-based connectors (BambooHR): read the source and apply the commands it yields. */
+/** Connectors that fetch on a schedule: read the source and apply the commands it yields. */
 export async function runPullSync(i: Integration) {
+    await reconcileInstalls(i.organizationId);
+    if (!(await prisma.integration.count({ where: { id: i.id, enabled: true } }))) throw new HttpError(409, "This plugin is stopped. Resume or review it in Integrations.");
     const connector = getConnector(i.provider);
     if (!connector?.pullSync) throw new HttpError(400, `${connector?.name ?? i.provider} has no scheduled sync.`);
     const { commands, note } = await connector.pullSync(buildContext(i));

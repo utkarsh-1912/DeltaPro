@@ -1,3 +1,4 @@
+import { orgRegion } from "@/services/region";
 import { describe } from "../format";
 import { failure, http, networkFailure } from "../http";
 import type { Connector } from "../types";
@@ -5,8 +6,6 @@ import type { Connector } from "../types";
 export const teamsConnector: Connector = {
     provider: "teams",
     name: "Microsoft Teams",
-    category: "Messaging",
-    description: "Post Adaptive Cards to a Teams channel through a Workflows (Power Automate) webhook.",
     fields: [
         {
             key: "webhookUrl", label: "Workflow webhook URL", type: "secret", scope: "credentials", required: true,
@@ -16,7 +15,7 @@ export const teamsConnector: Connector = {
     supportedEvents: "*",
     defaultEvents: ["leave.requested", "leave.approved", "attendance.regularization_requested", "rota.published", "task.created"],
     async handle(event, ctx) {
-        const msg = describe(event, ctx.baseUrl);
+        const msg = describe(event, ctx.baseUrl, await orgRegion());
         const card = {
             type: "AdaptiveCard",
             $schema: "http://adaptivecards.io/schemas/adaptive-card.json",

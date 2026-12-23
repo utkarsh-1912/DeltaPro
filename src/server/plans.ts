@@ -35,15 +35,15 @@ export const PLANS: Record<Plan, PlanDef> = {
         id: "GROWTH",
         name: "Growth",
         seats: 200,
-        price: "₹120 / employee / month",
-        blurb: "Adds payroll and payslips, expenses, assets, onboarding, and Slack, Teams and calendar integrations.",
+        price: "Contact us",
+        blurb: "Adds payroll and payslips, contractor invoices, expenses, assets, onboarding, and Slack, Teams and calendar integrations.",
         features: ["onboarding", "payroll", "expenses", "assets", "integrations.basic"],
     },
     ENTERPRISE: {
         id: "ENTERPRISE",
         name: "Enterprise",
         seats: null,
-        price: "Contact sales",
+        price: "Contact us",
         blurb: "Adds performance and OKRs, HRIS sync, SCIM, Jira and GitHub, attendance devices and the audit log.",
         features: [...FEATURES],
     },
@@ -72,6 +72,9 @@ export function planFor(feature: Feature): PlanDef {
 export function seatLimitOf(org: { plan: Plan; seatLimit: number | null }): number | null {
     return org.seatLimit ?? PLANS[org.plan].seats;
 }
+
+/** Paddle subscription states that keep the paid plan. An overdue payment does, while Paddle retries the card. */
+export const LIVE_SUBSCRIPTION = ["trialing", "active", "past_due"];
 
 /** Which plan feature a connector needs. Email stays available on every plan. */
 export function connectorFeature(provider: string): Feature | null {

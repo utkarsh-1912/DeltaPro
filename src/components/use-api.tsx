@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/page";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details?: any) {
@@ -45,20 +46,13 @@ export function useApi<T = any>(url: string | null) {
 /** Shown when the API answers 402: the feature is not in the organization's plan. */
 export function UpgradeNotice({ error, isAdmin }: { error: ApiError; isAdmin?: boolean }) {
   return (
-    <div className="grain relative overflow-hidden rounded-2xl bg-[hsl(228_45%_6%)] p-10 text-[hsl(225_38%_95%)]">
-      <Lock className="h-5 w-5 text-signal" />
-      <h2 className="mt-6 max-w-xl text-3xl font-semibold leading-tight tracking-tight">Not in your current plan</h2>
-      <p className="mt-3 max-w-xl text-white/60">{error.message}</p>
-      {isAdmin ? (
-        <Button asChild className="mt-6 rounded-full bg-white text-[hsl(228_45%_8%)] hover:bg-white/90">
-          <Link href="/organization">Compare plans</Link>
-        </Button>
-      ) : (
-        <p className="mt-6 font-mono-label text-white/40">Ask an admin to upgrade.</p>
-      )}
+    <div className="surface">
+      <EmptyState
+        icon={Lock}
+        title="Not in your current plan"
+        description={isAdmin ? error.message : `${error.message} Ask an admin to change the plan.`}
+        action={isAdmin ? <Button asChild><Link href="/organization">Compare plans</Link></Button> : undefined}
+      />
     </div>
   );
 }
-
-export const inr = (n: number | null | undefined, currency = "INR") =>
-  n == null ? "—" : new Intl.NumberFormat("en-IN", { style: "currency", currency, maximumFractionDigits: 0 }).format(n);

@@ -6,8 +6,6 @@ const TASK_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d+\b/g;
 export const githubConnector: Connector = {
     provider: "github",
     name: "GitHub",
-    category: "Developer tools",
-    description: "Move tasks when pull requests mention their key (e.g. DELTA-12): opened → Review, merged → Done.",
     fields: [
         { key: "openedStatus", label: "Status when a PR opens", type: "select", scope: "config", default: "REVIEW", options: [{ value: "IN_PROGRESS", label: "In progress" }, { value: "REVIEW", label: "Review" }] },
         { key: "mergedStatus", label: "Status when a PR merges", type: "select", scope: "config", default: "DONE", options: [{ value: "REVIEW", label: "Review" }, { value: "DONE", label: "Done" }] },
@@ -18,8 +16,9 @@ export const githubConnector: Connector = {
     inbound: true,
 
     async verify(req, ctx) {
+        if (!ctx.credentials.webhookSecret) return false;
         const sig = req.headers.get("x-hub-signature-256");
-        return safeEqual(sig, `sha256=${hmacHex(ctx.credentials.webhookSecret || "", req.rawBody)}`);
+        return safeEqual(sig, `sha256=${hmacHex(ctx.credentials.webhookSecret, req.rawBody)}`);
     },
 
     async receive(req, ctx) {

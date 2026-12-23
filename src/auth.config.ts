@@ -1,4 +1,5 @@
 import type { NextAuthConfig } from "next-auth";
+import type { Region } from "@/lib/region";
 
 // Edge-safe config shared by middleware and the full Auth.js instance in auth.ts.
 // Providers that need Prisma or Node crypto are added in auth.ts only.
@@ -21,6 +22,7 @@ export const authConfig = {
                 session.user.organizationId = (token.organizationId as string | null) ?? null;
                 session.user.orgName = (token.orgName as string | null) ?? null;
                 session.user.plan = (token.plan as string | null) ?? null;
+                session.user.region = (token.region as Region | null) ?? null;
             }
             return session;
         }

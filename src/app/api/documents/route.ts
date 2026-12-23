@@ -9,7 +9,7 @@ export const GET = route(async ({ req, user }) => {
     return listDocuments(user, { scope: p.get("scope") as "company" | "personal" | null, userId: p.get("userId") });
 });
 
-/** multipart/form-data: file, title?, category, userId? ("" = company-wide), requiresAck? */
+/** multipart/form-data: file, title?, category, userId? ("" = company-wide), requiresAck?, expiresAt? (yyyy-MM-dd) */
 export const POST = route(async ({ req, user }) => {
     const form = await req.formData().catch(() => null);
     const file = form?.get("file");
@@ -21,6 +21,7 @@ export const POST = route(async ({ req, user }) => {
         category: String(form.get("category") ?? "OTHER"),
         userId: userId === "" ? null : (userId as string | null) ?? undefined,
         requiresAck: form.get("requiresAck") === "true",
+        expiresAt: String(form.get("expiresAt") ?? "") || null,
     });
     return Response.json(doc, { status: 201 });
 });

@@ -1,4 +1,3 @@
-import { addDays, format, parseISO } from "date-fns";
 import type { DomainEvent } from "../events";
 import type { ConnectorContext, DeliveryResult } from "../types";
 import { skipped } from "../http";
@@ -24,7 +23,9 @@ export type CalendarItem = {
 
 export type CalendarPlan = { create: CalendarItem[]; remove: { localType: CalendarItem["localType"]; localIdPrefix: string }[] };
 
-const ymd = (iso: string) => format(parseISO(iso), "yyyy-MM-dd");
+/** Calendar days, so no time zone is involved. */
+const ymd = (iso: string) => iso.slice(0, 10);
+const nextDay = (iso: string) => new Date(Date.parse(`${ymd(iso)}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
 
 /** Work out which calendar entries an event creates or removes. */
 export function planCalendar(event: DomainEvent, config: Record<string, any>): CalendarPlan {
@@ -37,17 +38,17 @@ export function planCalendar(event: DomainEvent, config: Record<string, any>): C
         case "leave.approved": {
             if (!syncLeave) break;
             const r = d.request;
-            const type = String(r.type).charAt(0) + String(r.type).slice(1).toLowerCase();
+            const type = r.typeName ?? `${String(r.type).charAt(0)}${String(r.type).slice(1).toLowerCase()} leave`;
             return {
                 create: [{
                     localType: "LeaveRequest",
                     localId: r.id,
-                    summary: `${d.user?.name ?? d.user?.email}: ${type} leave${r.isHalfDay ? " (half day)" : ""}`,
+                    summary: `${d.user?.name ?? d.user?.email}: ${type}${r.isHalfDay ? " (half day)" : ""}`,
                     description: r.reason ? `Reason: ${r.reason}` : "Approved in DeltaPro",
                     attendees: invite && d.user?.email ? [d.user.email] : [],
                     allDay: true,
                     startDate: ymd(r.startDate),
-                    endDate: format(addDays(parseISO(r.endDate), 1), "yyyy-MM-dd"),
+                    endDate: nextDay(r.endDate),
                 }],
                 remove: [{ localType: "LeaveRequest", localIdPrefix: r.id }],
             };
@@ -84,7 +85,7 @@ export function planCalendar(event: DomainEvent, config: Record<string, any>): C
 /** End of a timed item; shifts that end before they start finish the next day. */
 export function timedEnd(item: CalendarItem): { date: string; time: string } {
     const overnight = item.endTime! <= item.startTime!;
-    return { date: overnight ? format(addDays(parseISO(item.startDate), 1), "yyyy-MM-dd") : item.startDate, time: item.endTime! };
+    return { date: overnight ? nextDay(item.startDate) : item.startDate, time: item.endTime! };
 }
 
 /** Apply a plan with provider-specific create/delete calls, keeping ExternalLinks in step. */

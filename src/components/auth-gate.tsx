@@ -3,30 +3,28 @@
 import { useEffect } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import { useSession } from "next-auth/react";
-
-const PUBLIC_PATHS = ["/", "/login", "/signup", "/about", "/contact", "/terms"];
+import { Logo } from "@/components/brand";
+import { PUBLIC_PAGES } from "@/lib/public-routes";
 
 export default function AuthGate({ children }: { children: React.ReactNode }) {
-  const { data: session, status } = useSession();
+  const { status } = useSession();
   const router = useRouter();
   const pathname = usePathname();
 
   useEffect(() => {
     if (status === "unauthenticated") {
       // Allow access to public pages
-      if (!PUBLIC_PATHS.includes(pathname)) {
-        router.replace(`/login?redirect=${pathname}`);
+      if (!PUBLIC_PAGES.includes(pathname)) {
+        router.replace(`/login?from=${encodeURIComponent(pathname + window.location.search)}`);
       }
     }
   }, [status, router, pathname]);
 
-  if (status === "loading" && !PUBLIC_PATHS.includes(pathname)) {
+  if (status === "loading" && !PUBLIC_PAGES.includes(pathname)) {
     return (
-      <div className="flex h-screen w-full items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <div className="h-10 w-10 animate-spin rounded-full border-b-2 border-primary"></div>
-          <p className="text-muted-foreground">Authenticating...</p>
-        </div>
+      <div role="status" className="flex h-screen w-full items-center justify-center">
+        <Logo busy className="h-12 w-12" />
+        <span className="sr-only">Signing you in</span>
       </div>
     );
   }

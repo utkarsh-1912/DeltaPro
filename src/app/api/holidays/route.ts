@@ -4,13 +4,22 @@ import { addHolidays, listHolidays } from "@/services/holidays";
 
 export const dynamic = "force-dynamic";
 
-export const GET = route(async ({ req }) => listHolidays(Number(new URL(req.url).searchParams.get("year")) || new Date().getFullYear()));
+const year = z.coerce.number().int().min(1970).max(2200);
 
-const item = z.object({ date: z.string(), name: z.string().trim().min(1).max(100), optional: z.boolean().optional() });
-const schema = z.union([z.object({ holidays: z.array(item).min(1).max(100) }), item]);
+/** GET /api/holidays[?year=2027&country=BR]: a year's holidays, or only those people in one country get. */
+export const GET = route(async ({ req }) => {
+    const q = new URL(req.url).searchParams;
+    return listHolidays(year.catch(new Date().getUTCFullYear()).parse(q.get("year")), q.get("country") || undefined);
+});
 
-/** Add one holiday or a list (e.g. the year's calendar). Same date replaces the name. */
-export const POST = route(async ({ req, user }) => {
-    const body = await parseBody(req, schema);
-    return Response.json(await addHolidays(user, "holidays" in body ? body.holidays : [body]), { status: 201 });
-}, { roles: PEOPLE_ADMIN_ROLES });
+const schema = z.object({
+    holidays: z.array(z.object({
+        date: z.string(),
+        name: z.string().trim().min(1).max(100),
+        country: z.string().max(2).optional(), // "" or missing = everyone
+        optional: z.boolean().optional(),
+    })).min(1).max(200),
+});
+
+/** Adds holidays. One already on the same date for the same people is replaced. */
+export const POST = route(async ({ req, user }) => addHolidays(user, (await parseBody(req, schema)).holidays), { roles: PEOPLE_ADMIN_ROLES, status: 201 });

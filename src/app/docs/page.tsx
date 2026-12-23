@@ -1,492 +1,206 @@
 "use client";
 
-import React, { useState, useEffect, useMemo, useCallback } from "react";
-import { Plus, Search, Folder, FileText, Loader2, ArrowLeft, Pencil, Eye, Trash2, Save, BookOpen } from "lucide-react";
+import * as React from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { BookOpen, ChevronDown, ChevronRight, FileText, Loader2, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { useToast } from "@/hooks/use-toast";
-import { motion, AnimatePresence } from "framer-motion";
+import { EmptyState, FieldLabel, PageHeader, PageSkeleton, Skeleton } from "@/components/page";
+import { api, useApi } from "@/components/use-api";
+import { ConfirmDialog, FormError, LoadError, messageOf } from "@/components/work/shared";
+import { PageEditor, type DocPage, type EditorHandle, type PageRef } from "@/components/work/page-editor";
 import { cn } from "@/lib/utils";
-import { formatDistanceToNow } from "date-fns";
-import { EmptyState, FieldLabel, Segmented } from "@/components/page";
-import { EASE } from "@/components/motion";
 
-/** Minimal, safe markdown: headings, lists, quotes, fenced code, inline code/bold/italic/links. No raw HTML. */
-function Markdown({ source }: { source: string }) {
-    const inline = (text: string, key: string): React.ReactNode[] => {
-        const out: React.ReactNode[] = [];
-        const re = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\((https?:\/\/[^)\s]+)\))/g;
-        let last = 0, m: RegExpExecArray | null, i = 0;
-        while ((m = re.exec(text))) {
-            if (m.index > last) out.push(text.slice(last, m.index));
-            const t = m[0];
-            const k = `${key}-${i++}`;
-            if (t.startsWith("`")) out.push(<code key={k} className="rounded bg-secondary px-1.5 py-0.5 font-mono text-[0.9em]">{t.slice(1, -1)}</code>);
-            else if (t.startsWith("**")) out.push(<strong key={k}>{t.slice(2, -2)}</strong>);
-            else if (t.startsWith("*")) out.push(<em key={k}>{t.slice(1, -1)}</em>);
-            else {
-                const label = t.slice(1, t.indexOf("]"));
-                out.push(<a key={k} href={m[2]} target="_blank" rel="noopener noreferrer" className="text-signal underline underline-offset-4">{label}</a>);
-            }
-            last = m.index + t.length;
-        }
-        if (last < text.length) out.push(text.slice(last));
-        return out;
+type Workspace = { id: string; name: string; description: string | null; owner: { id: string; name: string | null }; pages: PageRef[] };
+type Found = { id: string; title: string; excerpt: string; workspace: { id: string; name: string } };
+type Node = PageRef & { children: Node[] };
+const TOP = "top";
+
+/** Pages nested under their parents. A page whose parent is missing, or caught in a loop, is listed at the top. */
+function treeOf(pages: PageRef[]): Node[] {
+  const seen = new Set<string>();
+  const build = (p: PageRef): Node => { seen.add(p.id); return { ...p, children: pages.filter(c => c.parentId === p.id && !seen.has(c.id)).map(build) }; };
+  const ids = new Set(pages.map(p => p.id));
+  const roots = pages.filter(p => !p.parentId || !ids.has(p.parentId)).map(build);
+  for (const p of pages) if (!seen.has(p.id)) roots.push(build(p));
+  return roots;
+}
+
+function Tree({ nodes, openId, onOpen, onAdd, depth = 0 }: { nodes: Node[]; openId: string | null; onOpen: (id: string) => void; onAdd: (parentId: string) => void; depth?: number }) {
+  const [closed, setClosed] = React.useState<string[]>([]);
+  return (
+    <ul className={cn(depth > 0 && "ml-3 border-l pl-1")}>
+      {nodes.map(n => {
+        const shut = closed.includes(n.id);
+        return (
+          <li key={n.id}>
+            <div className={cn("group flex items-center gap-0.5 rounded-md pr-0.5", n.id === openId ? "bg-accent text-accent-foreground" : "hover:bg-muted")}>
+              {n.children.length ? (
+                <button type="button" aria-expanded={!shut} aria-label={`${shut ? "Show" : "Hide"} subpages of ${n.title}`} onClick={() => setClosed(shut ? closed.filter(x => x !== n.id) : [...closed, n.id])} className="flex h-7 w-6 shrink-0 items-center justify-center rounded text-muted-foreground">{shut ? <ChevronRight className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}</button>
+              ) : <span className="w-6 shrink-0" />}
+              <button type="button" aria-current={n.id === openId ? "page" : undefined} onClick={() => onOpen(n.id)} className="min-w-0 flex-1 truncate py-1.5 text-left text-[13.5px]">{n.title}</button>
+              <Button variant="ghost" size="icon" className="h-6 w-6 shrink-0 lg:opacity-0 lg:focus-visible:opacity-100 lg:group-hover:opacity-100" aria-label={`Add a page under ${n.title}`} onClick={() => onAdd(n.id)}><Plus className="h-3.5 w-3.5" /></Button>
+            </div>
+            {n.children.length > 0 && !shut && <Tree nodes={n.children} openId={openId} onOpen={onOpen} onAdd={onAdd} depth={depth + 1} />}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function NewWorkspace({ onClose, onSaved }: { onClose: () => void; onSaved: (id: string) => void }) {
+  const [f, setF] = React.useState({ name: "", description: "" });
+  const [saving, setSaving] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    try { onSaved((await api<{ id: string }>("/api/docs/workspaces", { method: "POST", json: { name: f.name.trim(), description: f.description.trim() || null } })).id); }
+    catch (err) { setError(messageOf(err)); setSaving(false); }
+  };
+  return (
+    <Dialog open onOpenChange={o => !o && !saving && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={save} className="space-y-4">
+          <DialogHeader><DialogTitle>New workspace</DialogTitle><DialogDescription>Everyone in your organization can read its pages.</DialogDescription></DialogHeader>
+          <div className="space-y-1.5"><FieldLabel htmlFor="ws-name">Name</FieldLabel><Input id="ws-name" required maxLength={100} value={f.name} onChange={e => setF({ ...f, name: e.target.value })} placeholder="Employee handbook" /></div>
+          <div className="space-y-1.5"><FieldLabel htmlFor="ws-desc">Description (optional)</FieldLabel><Textarea id="ws-desc" rows={2} maxLength={1000} value={f.description} onChange={e => setF({ ...f, description: e.target.value })} /></div>
+          <FormError message={error} />
+          <DialogFooter><Button type="button" variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving || !f.name.trim()}>{saving && <Loader2 className="animate-spin" />} Create workspace</Button></DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function NewPage({ workspace, parentId, onClose, onSaved }: { workspace: Workspace; parentId: string | null; onClose: () => void; onSaved: (id: string) => void }) {
+  const [title, setTitle] = React.useState("");
+  const [parent, setParent] = React.useState(parentId ?? TOP);
+  const [saving, setSaving] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    try { onSaved((await api<{ id: string }>("/api/docs/pages", { method: "POST", json: { title: title.trim(), workspaceId: workspace.id, parentId: parent === TOP ? null : parent } })).id); }
+    catch (err) { setError(messageOf(err)); setSaving(false); }
+  };
+  return (
+    <Dialog open onOpenChange={o => !o && !saving && onClose()}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={save} className="space-y-4">
+          <DialogHeader><DialogTitle>New page</DialogTitle><DialogDescription>In {workspace.name}. You write the text next.</DialogDescription></DialogHeader>
+          <div className="space-y-1.5"><FieldLabel htmlFor="np-title">Title</FieldLabel><Input id="np-title" required maxLength={200} value={title} onChange={e => setTitle(e.target.value)} placeholder="How to report a fault" /></div>
+          <div className="space-y-1.5"><FieldLabel htmlFor="np-parent">Put it under</FieldLabel>
+            <Select value={parent} onValueChange={setParent}><SelectTrigger id="np-parent"><SelectValue /></SelectTrigger><SelectContent className="max-h-72"><SelectItem value={TOP}>Top of the workspace</SelectItem>{workspace.pages.map(p => <SelectItem key={p.id} value={p.id}>{p.title}</SelectItem>)}</SelectContent></Select>
+          </div>
+          <FormError message={error} />
+          <DialogFooter><Button type="button" variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving || !title.trim()}>{saving && <Loader2 className="animate-spin" />} Create page</Button></DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function OpenPage({ id, startEditing, pages, handle, onBack, onSaved, onDeleted, onDirty }: { id: string; startEditing: boolean; pages: PageRef[]; handle: React.Ref<EditorHandle>; onBack: () => void; onSaved: (p: DocPage) => void; onDeleted: () => void; onDirty: (d: boolean) => void }) {
+  const page = useApi<DocPage>(`/api/docs/pages/${id}`);
+  if (page.error) return <div className="p-4"><LoadError error={page.error} what="this page" onRetry={page.reload} /><Button variant="ghost" className="mt-3 lg:hidden" onClick={onBack}>Back to pages</Button></div>;
+  if (!page.data) return <div className="mx-auto w-full max-w-3xl space-y-4 px-5 py-10"><Skeleton className="h-8 w-2/3" /><Skeleton className="h-48" /></div>;
+  return <PageEditor ref={handle} page={page.data} pages={pages} startEditing={startEditing} onBack={onBack} onSaved={onSaved} onDeleted={onDeleted} onDirty={onDirty} />;
+}
+
+function DocsScreen() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const list = useApi<Workspace[]>("/api/docs/workspaces");
+  const [spaces, setSpaces] = React.useState<Workspace[] | null>(null);
+  const [q, setQ] = React.useState("");
+  const [term, setTerm] = React.useState("");
+  const [dialog, setDialog] = React.useState<{ kind: "workspace" } | { kind: "page"; parentId: string | null } | null>(null);
+  const [fresh, setFresh] = React.useState<string | null>(null);
+  const [dirty, setDirty] = React.useState(false);
+  const [leave, setLeave] = React.useState<(() => void) | null>(null);
+  const editor = React.useRef<EditorHandle>(null);
+  const found = useApi<Found[]>(term.length >= 2 ? `/api/docs/pages?q=${encodeURIComponent(term)}` : null);
+  React.useEffect(() => { if (list.data) setSpaces(list.data); }, [list.data]);
+  React.useEffect(() => { const t = setTimeout(() => setTerm(q.trim()), 250); return () => clearTimeout(t); }, [q]);
+
+  const openId = params.get("page");
+  const show = (next: { page?: string; workspace?: string }) => {
+    const s = new URLSearchParams(next as Record<string, string>).toString();
+    window.history.pushState(null, "", s ? `/docs?${s}` : "/docs");
+  };
+
+  /** Save what is left before going anywhere. If that fails, ask. */
+  const guard = React.useCallback(async (go: () => void) => {
+    if (!editor.current || (await editor.current.flush())) go();
+    else setLeave(() => go);
+  }, []);
+
+  // Links elsewhere in the app don't reload the browser, so its own warning never appears for them.
+  React.useEffect(() => {
+    if (!dirty) return;
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!a || a.target === "_blank" || a.hasAttribute("download") || a.origin !== window.location.origin || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      guard(() => router.push(a.pathname + a.search + a.hash));
     };
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
+  }, [dirty, guard, router]);
 
-    const blocks: React.ReactNode[] = [];
-    const lines = source.replace(/\r\n/g, "\n").split("\n");
-    let i = 0;
-    while (i < lines.length) {
-        const line = lines[i];
-        if (line.startsWith("```")) {
-            const code: string[] = [];
-            i++;
-            while (i < lines.length && !lines[i].startsWith("```")) code.push(lines[i++]);
-            i++;
-            blocks.push(<pre key={i} className="overflow-x-auto rounded-xl border bg-secondary/50 p-4 font-mono text-sm">{code.join("\n")}</pre>);
-            continue;
-        }
-        const h = /^(#{1,3})\s+(.*)/.exec(line);
-        if (h) {
-            const cls = ["text-3xl font-semibold tracking-tight mt-10", "text-2xl font-semibold tracking-tight mt-8", "text-lg font-semibold mt-6"][h[1].length - 1];
-            blocks.push(React.createElement(`h${h[1].length + 1}`, { key: i, className: cls }, inline(h[2], `h${i}`)));
-            i++;
-            continue;
-        }
-        if (/^\s*[-*]\s+/.test(line) || /^\s*\d+\.\s+/.test(line)) {
-            const ordered = /^\s*\d+\./.test(line);
-            const items: string[] = [];
-            while (i < lines.length && (ordered ? /^\s*\d+\.\s+/ : /^\s*[-*]\s+/).test(lines[i])) items.push(lines[i++].replace(/^\s*(?:[-*]|\d+\.)\s+/, ""));
-            const Tag = ordered ? "ol" : "ul";
-            blocks.push(<Tag key={i} className={cn("my-4 space-y-1.5 pl-6", ordered ? "list-decimal" : "list-disc")}>{items.map((it, j) => <li key={j}>{inline(it, `l${i}-${j}`)}</li>)}</Tag>);
-            continue;
-        }
-        if (line.startsWith(">")) {
-            const quote: string[] = [];
-            while (i < lines.length && lines[i].startsWith(">")) quote.push(lines[i++].replace(/^>\s?/, ""));
-            blocks.push(<blockquote key={i} className="my-4 border-l-2 border-signal pl-4 text-muted-foreground">{inline(quote.join(" "), `q${i}`)}</blockquote>);
-            continue;
-        }
-        if (/^---+$/.test(line.trim())) { blocks.push(<hr key={i} className="my-8" />); i++; continue; }
-        if (!line.trim()) { i++; continue; }
-        const para: string[] = [];
-        while (i < lines.length && lines[i].trim() && !/^(#{1,3}\s|```|>|\s*[-*]\s|\s*\d+\.\s)/.test(lines[i])) para.push(lines[i++]);
-        blocks.push(<p key={i} className="my-4 leading-7">{inline(para.join(" "), `p${i}`)}</p>);
-    }
-    return <div className="max-w-none text-[15px]">{blocks}</div>;
+  const onSaved = React.useCallback((p: DocPage) => setSpaces(all => all && all.map(w => (w.id !== p.workspaceId ? w : { ...w, pages: w.pages.map(x => (x.id === p.id ? { id: p.id, title: p.title, parentId: p.parentId, updatedAt: p.updatedAt } : x)) }))), []);
+
+  if (list.error) return <div className="space-y-5"><PageHeader title="Knowledge" /><LoadError error={list.error} what="your workspaces" onRetry={list.reload} /></div>;
+  if (!spaces) return <PageSkeleton />;
+  const space = spaces.find(w => w.pages.some(p => p.id === openId)) ?? spaces.find(w => w.id === params.get("workspace")) ?? spaces[0];
+  const searching = term.length >= 2;
+
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Knowledge" description="Handbooks, how-tos and notes everyone in the organization can read." actions={<><Button variant="outline" onClick={() => guard(() => setDialog({ kind: "workspace" }))}><Plus /> New workspace</Button>{space && <Button onClick={() => guard(() => setDialog({ kind: "page", parentId: null }))}><Plus /> New page</Button>}</>} />
+      {!space ? (
+        <div className="surface"><EmptyState icon={BookOpen} title="No workspaces yet" description="A workspace holds related pages, such as a handbook or a team’s procedures." action={<Button onClick={() => setDialog({ kind: "workspace" })}><Plus /> New workspace</Button>} /></div>
+      ) : (
+        <div className="surface grid min-h-[60vh] overflow-hidden lg:grid-cols-[280px_minmax(0,1fr)]">
+          <aside className={cn("space-y-3 border-b p-3 lg:block lg:border-b-0 lg:border-r", openId && "hidden")} aria-label="Pages">
+            <div className="relative"><Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" /><Input aria-label="Search all pages" className="pl-8" placeholder="Search all pages" value={q} onChange={e => setQ(e.target.value)} /></div>
+            {searching ? (
+              found.error ? <FormError message={found.error.message} /> : !found.data ? <p className="px-2 text-[13px] text-muted-foreground">Searching</p>
+                : found.data.length === 0 ? <p className="px-2 text-[13px] text-muted-foreground">No page contains “{term}”.</p>
+                  : <ul className="space-y-0.5">{found.data.map(p => <li key={p.id}><button type="button" onClick={() => guard(() => show({ page: p.id }))} className={cn("w-full rounded-md px-2 py-2 text-left hover:bg-muted", p.id === openId && "bg-accent")}><span className="block truncate text-[13.5px] font-medium">{p.title}</span><span className="block text-[12px] text-muted-foreground">{p.workspace.name}</span>{p.excerpt && <span className="mt-0.5 line-clamp-2 break-words text-[12px] text-muted-foreground">{p.excerpt}</span>}</button></li>)}</ul>
+            ) : (
+              <>
+                <Select value={space.id} onValueChange={id => guard(() => show({ workspace: id }))}>
+                  <SelectTrigger aria-label="Workspace"><SelectValue /></SelectTrigger>
+                  <SelectContent className="max-h-72">{spaces.map(w => <SelectItem key={w.id} value={w.id}>{w.name}</SelectItem>)}</SelectContent>
+                </Select>
+                {space.description && <p className="px-1 text-[12.5px] text-muted-foreground">{space.description}</p>}
+                {space.pages.length ? <nav aria-label={`Pages in ${space.name}`}><Tree key={space.id} nodes={treeOf(space.pages)} openId={openId} onOpen={id => id !== openId && guard(() => show({ page: id }))} onAdd={parentId => guard(() => setDialog({ kind: "page", parentId }))} /></nav> : <p className="px-1 text-[13px] text-muted-foreground">No pages yet.</p>}
+              </>
+            )}
+          </aside>
+          <section className={cn("min-w-0 flex-col lg:flex", openId ? "flex" : "hidden")} aria-label="Page">
+            {openId ? (
+              <OpenPage key={openId} id={openId} startEditing={fresh === openId} pages={space.pages} handle={editor} onBack={() => guard(() => show({ workspace: space.id }))} onSaved={onSaved} onDirty={setDirty} onDeleted={() => { show({ workspace: space.id }); list.reload(); }} />
+            ) : <EmptyState className="flex-1" icon={FileText} title={space.pages.length ? "Choose a page" : "Write the first page"} description={space.pages.length ? "Pick one from the list, or search all pages." : `${space.name} is empty.`} action={space.pages.length ? undefined : <Button onClick={() => setDialog({ kind: "page", parentId: null })}><Plus /> New page</Button>} />}
+          </section>
+        </div>
+      )}
+      {dialog?.kind === "workspace" && <NewWorkspace onClose={() => setDialog(null)} onSaved={id => { setDialog(null); show({ workspace: id }); list.reload(); }} />}
+      {dialog?.kind === "page" && space && <NewPage workspace={space} parentId={dialog.parentId} onClose={() => setDialog(null)} onSaved={id => { setDialog(null); setFresh(id); show({ page: id }); list.reload(); }} />}
+      {leave && <ConfirmDialog title="Leave without saving?" description="Your latest changes to this page couldn’t be saved. If you leave now they are lost." action="Leave and lose changes" onConfirm={() => leave()} onClose={() => setLeave(null)} />}
+    </div>
+  );
 }
 
 export default function DocsPage() {
-    const { toast } = useToast();
-    const [workspaces, setWorkspaces] = useState<any[]>([]);
-    const [selectedWsId, setSelectedWsId] = useState<string | null>(null);
-    const [isLoading, setIsLoading] = useState(true);
-    const [searchTerm, setSearchTerm] = useState("");
-
-    const [isCreateWsOpen, setIsCreateWsOpen] = useState(false);
-    const [isCreatePageOpen, setIsCreatePageOpen] = useState(false);
-    const [isCreating, setIsCreating] = useState(false);
-    const [newWs, setNewWs] = useState({ name: "", description: "" });
-    const [newPage, setNewPage] = useState({ title: "", content: "" });
-
-    // Open document
-    const [openPageId, setOpenPageId] = useState<string | null>(null);
-    const [doc, setDoc] = useState<any>(null);
-    const [draft, setDraft] = useState({ title: "", content: "" });
-    const [mode, setMode] = useState<"read" | "edit">("read");
-    const [isSaving, setIsSaving] = useState(false);
-    const [confirmDelete, setConfirmDelete] = useState(false);
-
-    const selectedWorkspace = workspaces.find(w => w.id === selectedWsId) ?? null;
-    const dirty = !!doc && (draft.title !== doc.title || draft.content !== (doc.content ?? ""));
-
-    const fetchWorkspaces = useCallback(async () => {
-        setIsLoading(true);
-        try {
-            const res = await fetch("/api/docs/workspaces");
-            const data = await res.json();
-            const list = Array.isArray(data) ? data : [];
-            setWorkspaces(list);
-            setSelectedWsId(prev => (prev && list.some((w: any) => w.id === prev) ? prev : list[0]?.id ?? null));
-        } catch (err) {
-            console.error(err);
-            toast({ title: "Error", description: "Failed to load workspaces.", variant: "destructive" });
-        } finally {
-            setIsLoading(false);
-        }
-    }, [toast]);
-
-    useEffect(() => { fetchWorkspaces(); }, [fetchWorkspaces]);
-
-    const openDoc = async (id: string) => {
-        setOpenPageId(id);
-        setMode("read");
-        const cached = selectedWorkspace?.pages?.find((p: any) => p.id === id);
-        if (cached) { setDoc(cached); setDraft({ title: cached.title, content: cached.content ?? "" }); }
-        try {
-            const res = await fetch(`/api/docs/pages/${id}`);
-            if (res.ok) {
-                const full = await res.json();
-                setDoc(full);
-                setDraft({ title: full.title, content: full.content ?? "" });
-            }
-        } catch { /* keep cached copy */ }
-    };
-
-    const closeDoc = () => {
-        if (dirty && !window.confirm("Discard unsaved changes?")) return;
-        setOpenPageId(null);
-        setDoc(null);
-    };
-
-    const saveDoc = async () => {
-        if (!doc) return;
-        setIsSaving(true);
-        try {
-            const res = await fetch(`/api/docs/pages/${doc.id}`, {
-                method: "PATCH",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ title: draft.title.trim() || doc.title, content: draft.content }),
-            });
-            if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(err.error || "Could not save.");
-            }
-            const updated = await res.json();
-            setDoc((d: any) => ({ ...d, ...updated }));
-            setWorkspaces(ws => ws.map(w => w.id !== selectedWsId ? w : { ...w, pages: w.pages?.map((p: any) => p.id === doc.id ? { ...p, ...updated } : p) }));
-            setMode("read");
-            toast({ title: "Saved" });
-        } catch (e: any) {
-            toast({ title: "Save failed", description: e.message, variant: "destructive" });
-        } finally {
-            setIsSaving(false);
-        }
-    };
-
-    const deleteDoc = async () => {
-        if (!doc) return;
-        setIsSaving(true);
-        try {
-            const res = await fetch(`/api/docs/pages/${doc.id}`, { method: "DELETE" });
-            if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(err.error || "Could not delete.");
-            }
-            toast({ title: "Page deleted" });
-            setConfirmDelete(false);
-            setOpenPageId(null);
-            setDoc(null);
-            fetchWorkspaces();
-        } catch (e: any) {
-            toast({ title: "Delete failed", description: e.message, variant: "destructive" });
-        } finally {
-            setIsSaving(false);
-        }
-    };
-
-    // Ctrl/Cmd+S saves while editing
-    useEffect(() => {
-        const onKey = (e: KeyboardEvent) => {
-            if ((e.metaKey || e.ctrlKey) && e.key === "s" && mode === "edit" && doc) { e.preventDefault(); saveDoc(); }
-        };
-        window.addEventListener("keydown", onKey);
-        return () => window.removeEventListener("keydown", onKey);
-    });
-
-    const handleCreateWorkspace = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!newWs.name) return;
-        setIsCreating(true);
-        try {
-            const res = await fetch("/api/docs/workspaces", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(newWs),
-            });
-            if (res.ok) {
-                const created = await res.json();
-                toast({ title: "Workspace created", description: newWs.name });
-                setIsCreateWsOpen(false);
-                setNewWs({ name: "", description: "" });
-                setSelectedWsId(created.id);
-                await fetchWorkspaces();
-            } else {
-                const err = await res.json().catch(() => ({}));
-                toast({ title: "Could not create workspace", description: err.error, variant: "destructive" });
-            }
-        } catch (error) {
-            toast({ title: "Error", description: "Unexpected error occurred.", variant: "destructive" });
-        } finally {
-            setIsCreating(false);
-        }
-    };
-
-    const handleCreatePage = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!newPage.title || !selectedWorkspace) return;
-        setIsCreating(true);
-        try {
-            const res = await fetch("/api/docs/pages", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ ...newPage, workspaceId: selectedWorkspace.id }),
-            });
-            if (res.ok) {
-                const created = await res.json().catch(() => null);
-                toast({ title: "Page created", description: newPage.title });
-                setIsCreatePageOpen(false);
-                setNewPage({ title: "", content: "" });
-                await fetchWorkspaces();
-                if (created?.id) { openDoc(created.id); setMode("edit"); }
-            } else {
-                const err = await res.json().catch(() => ({}));
-                toast({ title: "Could not create page", description: err.error, variant: "destructive" });
-            }
-        } catch (error) {
-            toast({ title: "Error", description: "Unexpected error occurred.", variant: "destructive" });
-        } finally {
-            setIsCreating(false);
-        }
-    };
-
-    const q = searchTerm.trim().toLowerCase();
-    const filteredWorkspaces = workspaces.filter(ws =>
-        !q || ws.name.toLowerCase().includes(q) || ws.pages?.some((p: any) => p.title?.toLowerCase().includes(q))
-    );
-    const pages = useMemo(() => {
-        const list = [...(selectedWorkspace?.pages ?? [])];
-        list.sort((a, b) => +new Date(b.updatedAt) - +new Date(a.updatedAt));
-        return q ? list.filter(p => p.title?.toLowerCase().includes(q) || p.content?.toLowerCase().includes(q)) : list;
-    }, [selectedWorkspace, q]);
-    const totalPages = workspaces.reduce((s, w) => s + (w.pages?.length ?? 0), 0);
-    const words = (s: string) => (s.trim() ? s.trim().split(/\s+/).length : 0);
-
-    return (
-        <div className="flex h-[calc(100vh-7rem)] overflow-hidden rounded-2xl border bg-card">
-            {/* Workspace rail */}
-            <aside className="hidden w-72 shrink-0 flex-col border-r bg-secondary/30 md:flex">
-                <div className="space-y-4 border-b p-5">
-                    <div className="flex items-center justify-between">
-                        <div>
-                            <p className="font-mono-label text-muted-foreground">Knowledge</p>
-                            <h2 className="mt-1 text-xl font-semibold tracking-tight">Workspaces</h2>
-                        </div>
-                        <Button variant="outline" size="icon" className="h-8 w-8" onClick={() => setIsCreateWsOpen(true)} aria-label="New workspace"><Plus className="h-4 w-4" /></Button>
-                    </div>
-                    <div className="relative">
-                        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input placeholder="Search pages…" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="h-9 pl-9" />
-                    </div>
-                </div>
-                <nav className="flex-1 space-y-0.5 overflow-y-auto p-3">
-                    {isLoading && workspaces.length === 0 ? (
-                        [0, 1, 2].map(i => <div key={i} className="mb-1 h-10 animate-pulse rounded-lg bg-secondary" />)
-                    ) : filteredWorkspaces.length === 0 ? (
-                        <p className="p-4 text-center text-sm text-muted-foreground">No workspaces match.</p>
-                    ) : filteredWorkspaces.map((ws: any) => {
-                        const active = ws.id === selectedWsId;
-                        return (
-                            <button
-                                key={ws.id}
-                                onClick={() => { if (openPageId) closeDoc(); setSelectedWsId(ws.id); }}
-                                className={cn("relative flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors", active ? "text-foreground" : "text-muted-foreground hover:text-foreground")}
-                            >
-                                {active && <motion.span layoutId="ws-pill" className="absolute inset-0 rounded-lg border bg-card" transition={{ type: "spring", stiffness: 420, damping: 36 }} />}
-                                <Folder className={cn("relative h-4 w-4 shrink-0", active && "text-signal")} />
-                                <span className="relative flex-1 truncate font-medium">{ws.name}</span>
-                                <span className="relative font-mono text-[11px] text-muted-foreground">{ws.pages?.length ?? 0}</span>
-                            </button>
-                        );
-                    })}
-                </nav>
-                <div className="border-t p-5">
-                    <p className="font-mono-label text-muted-foreground">{workspaces.length} workspaces · {totalPages} pages</p>
-                </div>
-            </aside>
-
-            {/* Main */}
-            <main className="relative flex min-w-0 flex-1 flex-col">
-                <AnimatePresence mode="wait">
-                    {openPageId && doc ? (
-                        <motion.div key={`doc-${openPageId}`} initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }} transition={{ duration: 0.35, ease: EASE }} className="flex min-h-0 flex-1 flex-col">
-                            <div className="flex flex-wrap items-center justify-between gap-3 border-b px-6 py-3">
-                                <div className="flex min-w-0 items-center gap-2">
-                                    <Button variant="ghost" size="sm" onClick={closeDoc}><ArrowLeft className="h-4 w-4" /> {selectedWorkspace?.name}</Button>
-                                    {dirty && <span className="font-mono-label text-amber-600 dark:text-amber-400">Unsaved</span>}
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <Segmented value={mode} onChange={setMode} options={[{ value: "read", label: "Read", icon: Eye }, { value: "edit", label: "Edit", icon: Pencil }]} />
-                                    {mode === "edit" && <Button size="sm" onClick={saveDoc} disabled={isSaving || !dirty}>{isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Save</Button>}
-                                    <Button size="icon" variant="ghost" className="h-9 w-9 text-muted-foreground hover:text-destructive" onClick={() => setConfirmDelete(true)} aria-label="Delete page"><Trash2 className="h-4 w-4" /></Button>
-                                </div>
-                            </div>
-                            <div className="min-h-0 flex-1 overflow-y-auto">
-                                <article className="mx-auto max-w-3xl px-6 py-12">
-                                    <p className="font-mono-label text-muted-foreground">
-                                        {selectedWorkspace?.name} · updated {doc.updatedAt ? formatDistanceToNow(new Date(doc.updatedAt), { addSuffix: true }) : "just now"} · {words(draft.content)} words
-                                    </p>
-                                    {mode === "edit" ? (
-                                        <>
-                                            <input
-                                                value={draft.title}
-                                                onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                                                className="mt-4 w-full bg-transparent text-4xl font-semibold tracking-tight outline-none sm:text-5xl"
-                                                placeholder="Untitled"
-                                            />
-                                            <Textarea
-                                                value={draft.content}
-                                                onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-                                                className="mt-8 min-h-[55vh] resize-none border-0 bg-transparent px-0 font-mono text-sm leading-7 shadow-none focus-visible:ring-0"
-                                                placeholder={"Write in Markdown.\n\n# Heading\n- bullet\n**bold**, *italic*, `code`, [link](https://…)"}
-                                                autoFocus
-                                            />
-                                            <p className="font-mono-label text-muted-foreground">Ctrl/⌘ + S to save</p>
-                                        </>
-                                    ) : (
-                                        <>
-                                            <h1 className="mt-4 text-4xl font-semibold leading-[1.05] tracking-tight sm:text-5xl">{doc.title}</h1>
-                                            <div className="mt-10">
-                                                {doc.content?.trim() ? <Markdown source={doc.content} /> : (
-                                                    <button onClick={() => setMode("edit")} className="text-muted-foreground hover:text-foreground">This page is empty. Start writing →</button>
-                                                )}
-                                            </div>
-                                        </>
-                                    )}
-                                </article>
-                            </div>
-                        </motion.div>
-                    ) : selectedWorkspace ? (
-                        <motion.div key={`ws-${selectedWorkspace.id}`} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.35, ease: EASE }} className="flex min-h-0 flex-1 flex-col">
-                            <header className="relative overflow-hidden border-b px-8 py-10">
-                                <div className="dotgrid absolute inset-0 opacity-40 [mask-image:linear-gradient(90deg,transparent,#000)]" />
-                                <div className="relative flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
-                                    <div className="min-w-0">
-                                        <p className="font-mono-label text-muted-foreground">Workspace · {selectedWorkspace.pages?.length ?? 0} pages</p>
-                                        <h1 className="mt-3 text-4xl font-semibold leading-[1] tracking-tight">{selectedWorkspace.name}</h1>
-                                        <p className="mt-3 max-w-2xl text-muted-foreground">{selectedWorkspace.description || "Team knowledge, policies and how-tos."}</p>
-                                    </div>
-                                    <div className="flex gap-2">
-                                        <Button variant="outline" className="md:hidden" onClick={() => setIsCreateWsOpen(true)}><Plus className="h-4 w-4" /> Workspace</Button>
-                                        <Button onClick={() => setIsCreatePageOpen(true)}><Plus className="h-4 w-4" /> New page</Button>
-                                    </div>
-                                </div>
-                                {/* Mobile workspace switcher */}
-                                <div className="relative mt-6 flex gap-1.5 overflow-x-auto md:hidden">
-                                    {workspaces.map(ws => (
-                                        <button key={ws.id} onClick={() => setSelectedWsId(ws.id)} className={cn("shrink-0 rounded-full border px-3 py-1.5 text-sm", ws.id === selectedWsId ? "border-foreground bg-foreground text-background" : "text-muted-foreground")}>{ws.name}</button>
-                                    ))}
-                                </div>
-                            </header>
-                            <div className="min-h-0 flex-1 overflow-y-auto">
-                                {pages.length === 0 ? (
-                                    <EmptyState
-                                        icon={FileText}
-                                        title={q ? "No pages match" : "No pages yet"}
-                                        description={q ? "Try another search." : "Write the first page for this workspace."}
-                                        action={!q ? <Button onClick={() => setIsCreatePageOpen(true)}><Plus className="h-4 w-4" /> New page</Button> : undefined}
-                                        className="py-24"
-                                    />
-                                ) : (
-                                    <ul>
-                                        {pages.map((page: any, idx: number) => (
-                                            <motion.li key={page.id} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: Math.min(idx, 10) * 0.03, ease: EASE }}>
-                                                <button
-                                                    onClick={() => openDoc(page.id)}
-                                                    className="group grid w-full grid-cols-[auto_1fr_auto] items-center gap-5 border-b px-8 py-5 text-left transition-colors hover:bg-secondary/40"
-                                                >
-                                                    <span className="font-mono text-[11px] text-muted-foreground">{String(idx + 1).padStart(2, "0")}</span>
-                                                    <div className="min-w-0">
-                                                        <p className="truncate text-lg font-medium tracking-tight group-hover:text-signal">{page.title}</p>
-                                                        <p className="mt-0.5 line-clamp-1 text-sm text-muted-foreground">{page.content?.replace(/[#*`>\-\[\]]/g, "").slice(0, 180) || "Empty page"}</p>
-                                                    </div>
-                                                    <span className="whitespace-nowrap text-xs text-muted-foreground">{formatDistanceToNow(new Date(page.updatedAt), { addSuffix: true })}</span>
-                                                </button>
-                                            </motion.li>
-                                        ))}
-                                    </ul>
-                                )}
-                            </div>
-                        </motion.div>
-                    ) : (
-                        <motion.div key="empty" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="flex flex-1 items-center justify-center">
-                            <EmptyState
-                                icon={BookOpen}
-                                title={isLoading ? "Loading…" : "No workspaces yet"}
-                                description="A workspace groups related pages: a handbook, policies, runbooks."
-                                action={!isLoading ? <Button onClick={() => setIsCreateWsOpen(true)}><Plus className="h-4 w-4" /> Create workspace</Button> : undefined}
-                            />
-                        </motion.div>
-                    )}
-                </AnimatePresence>
-            </main>
-
-            {/* Create workspace */}
-            <Dialog open={isCreateWsOpen} onOpenChange={setIsCreateWsOpen}>
-                <DialogContent className="sm:max-w-[440px]">
-                    <form onSubmit={handleCreateWorkspace}>
-                        <DialogHeader>
-                            <p className="font-mono-label text-muted-foreground">New workspace</p>
-                            <DialogTitle className="text-2xl">Create a workspace</DialogTitle>
-                            <DialogDescription>A top-level space for a team or topic.</DialogDescription>
-                        </DialogHeader>
-                        <div className="grid gap-4 py-6">
-                            <div className="space-y-2">
-                                <FieldLabel htmlFor="ws-name">Name</FieldLabel>
-                                <Input id="ws-name" required placeholder="Engineering handbook" value={newWs.name} onChange={(e) => setNewWs({ ...newWs, name: e.target.value })} />
-                            </div>
-                            <div className="space-y-2">
-                                <FieldLabel htmlFor="ws-desc">Description</FieldLabel>
-                                <Textarea id="ws-desc" placeholder="What lives here?" value={newWs.description} onChange={(e) => setNewWs({ ...newWs, description: e.target.value })} className="h-24" />
-                            </div>
-                        </div>
-                        <DialogFooter>
-                            <Button type="button" variant="ghost" onClick={() => setIsCreateWsOpen(false)}>Cancel</Button>
-                            <Button type="submit" disabled={isCreating}>{isCreating && <Loader2 className="h-4 w-4 animate-spin" />} Create</Button>
-                        </DialogFooter>
-                    </form>
-                </DialogContent>
-            </Dialog>
-
-            {/* Create page */}
-            <Dialog open={isCreatePageOpen} onOpenChange={setIsCreatePageOpen}>
-                <DialogContent className="sm:max-w-[440px]">
-                    <form onSubmit={handleCreatePage}>
-                        <DialogHeader>
-                            <p className="font-mono-label text-muted-foreground">New page · {selectedWorkspace?.name}</p>
-                            <DialogTitle className="text-2xl">Name your page</DialogTitle>
-                            <DialogDescription>You'll go straight into the editor.</DialogDescription>
-                        </DialogHeader>
-                        <div className="py-6">
-                            <FieldLabel htmlFor="page-title">Title</FieldLabel>
-                            <Input id="page-title" required autoFocus placeholder="Leave policy 2026" value={newPage.title} onChange={(e) => setNewPage({ ...newPage, title: e.target.value })} className="mt-2" />
-                        </div>
-                        <DialogFooter>
-                            <Button type="button" variant="ghost" onClick={() => setIsCreatePageOpen(false)}>Cancel</Button>
-                            <Button type="submit" disabled={isCreating}>{isCreating && <Loader2 className="h-4 w-4 animate-spin" />} Create and edit</Button>
-                        </DialogFooter>
-                    </form>
-                </DialogContent>
-            </Dialog>
-
-            <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>Delete “{doc?.title}”?</AlertDialogTitle>
-                        <AlertDialogDescription>This can't be undone. Any child pages move up one level.</AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel disabled={isSaving}>Cancel</AlertDialogCancel>
-                        <AlertDialogAction onClick={(e) => { e.preventDefault(); deleteDoc(); }} disabled={isSaving} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-                            {isSaving && <Loader2 className="h-4 w-4 animate-spin" />} Delete
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
-        </div>
-    );
+  return <React.Suspense fallback={<PageSkeleton />}><DocsScreen /></React.Suspense>;
 }

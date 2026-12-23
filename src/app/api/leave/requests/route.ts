@@ -1,21 +1,23 @@
 import { z } from "zod";
 import { parseBody, route } from "@/lib/api";
-import { listLeaveRequests } from "@/services/attendance-queries";
-import { createLeaveRequest } from "@/services/leave";
+import { pageInput } from "@/lib/paging";
+import { createLeaveRequest, listLeaveRequests } from "@/services/leave";
 
-export const dynamic = 'force-dynamic';
+export const dynamic = "force-dynamic";
 
-export const GET = route(async ({ req, user }) => listLeaveRequests(user, new URL(req.url).searchParams.get("userId")));
+/** ?userId=… &current=1 for requests that are waiting or approved, latest dates first &cursor &limit */
+export const GET = route(async ({ req, user }) => {
+    const p = new URL(req.url).searchParams;
+    return listLeaveRequests(user, p.get("userId"), { current: p.get("current") === "1" }, pageInput(req.url));
+});
 
 const schema = z.object({
-    type: z.string(),
-    startDate: z.string(),
+    type: z.string().min(1).max(30), // a LeavePolicy code
+    startDate: z.string(), // yyyy-MM-dd
     endDate: z.string(),
-    reason: z.string().max(1000).nullable().optional(),
+    reason: z.string().trim().max(1000).nullable().optional(),
     isHalfDay: z.boolean().optional(),
-}).passthrough(); // `duration` from older clients is ignored; the server counts weekdays.
-
-export const POST = route(async ({ req, user }) => {
-    const body = await parseBody(req, schema);
-    return Response.json(await createLeaveRequest(user, body), { status: 201 });
 });
+
+/** The server works out how many days the request uses. */
+export const POST = route(async ({ req, user }) => createLeaveRequest(user, await parseBody(req, schema)), { status: 201 });

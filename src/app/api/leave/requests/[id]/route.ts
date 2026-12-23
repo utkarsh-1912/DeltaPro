@@ -2,7 +2,7 @@ import { z } from "zod";
 import { parseBody, route } from "@/lib/api";
 import { decideLeave } from "@/services/leave";
 
-export const dynamic = 'force-dynamic';
+export const dynamic = "force-dynamic";
 
 const schema = z.object({ status: z.enum(["APPROVED", "REJECTED", "CANCELLED"]) });
 
@@ -13,5 +13,5 @@ const schema = z.object({ status: z.enum(["APPROVED", "REJECTED", "CANCELLED"]) 
 export const PATCH = route<{ id: string }>(async ({ req, user, params }) => {
     const { status } = await parseBody(req, schema);
     await decideLeave(user, params.id, status);
-    return { message: `Leave request ${status.toLowerCase()} successfully.` };
+    return { ok: true };
 });

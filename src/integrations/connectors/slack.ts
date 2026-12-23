@@ -1,3 +1,4 @@
+import { orgRegion } from "@/services/region";
 import { hmacHex, safeEqual } from "../crypto";
 import { describe, type Message } from "../format";
 import { failure, http, networkFailure, readBody, skipped } from "../http";
@@ -49,13 +50,11 @@ async function post(ctx: ConnectorContext, channel: string, msg: Message): Promi
 export const slackConnector: Connector = {
     provider: "slack",
     name: "Slack",
-    category: "Messaging",
-    description: "Post updates to a channel, DM the people involved, and approve leave or attendance corrections with buttons.",
     fields: [
         { key: "channelId", label: "Channel ID", type: "text", scope: "config", placeholder: "C0123456789", help: "Leave empty to send direct messages only." },
         { key: "dmPeople", label: "Direct-message the people involved", type: "boolean", scope: "config", default: true },
         { key: "botToken", label: "Bot token", type: "secret", scope: "credentials", placeholder: "xoxb-…", help: "Filled automatically when you connect with Slack OAuth." },
-        { key: "signingSecret", label: "Signing secret", type: "secret", scope: "credentials", help: "Required for Approve / Reject buttons. Set the app's Interactivity URL to this integration's webhook URL." },
+        { key: "signingSecret", label: "Signing secret", type: "secret", scope: "credentials", help: "Needed for the Approve and Reject buttons. In the Slack app, set the Interactivity URL to this plugin's address." },
     ],
     supportedEvents: "*",
     defaultEvents: [
@@ -82,7 +81,7 @@ export const slackConnector: Connector = {
 
     async handle(event, ctx) {
         if (!ctx.credentials.botToken) return { ok: false, retryable: false, error: "Slack: bot token missing. Connect Slack first." };
-        const msg = describe(event, ctx.baseUrl);
+        const msg = describe(event, ctx.baseUrl, await orgRegion());
         const results: DeliveryResult[] = [];
         try {
             if (ctx.integration.config.channelId) {
@@ -149,6 +148,12 @@ export const slackConnector: Connector = {
                 return new Response("");
             },
         };
+    },
+
+    async disconnect(ctx) {
+        // teamId is only set when Slack was connected here. A pasted token may be used elsewhere.
+        if (!ctx.credentials.botToken || !ctx.credentials.teamId) return false;
+        return (await slack(ctx, "auth.revoke", {})).data?.ok === true;
     },
 
     async healthCheck(ctx) {

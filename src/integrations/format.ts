@@ -1,4 +1,4 @@
-import { format, parseISO } from "date-fns";
+import { formatDay, formatDayRange, formatMoment, type Region } from "@/lib/region";
 import type { DomainEvent, PersonRef } from "./events";
 
 export type Message = {
@@ -15,11 +15,13 @@ export type Message = {
 const who = (p?: PersonRef | null) => p?.name || p?.email || "Someone";
 const emails = (...people: (PersonRef | null | undefined)[]) =>
     Array.from(new Set(people.map(p => p?.email).filter((e): e is string => !!e)));
-const day = (iso?: string | null) => (iso ? format(parseISO(iso), "EEE d MMM yyyy") : "");
-const time = (iso?: string | null) => (iso ? format(parseISO(iso), "HH:mm") : "");
 const cap = (s?: string) => (s ? s.charAt(0) + s.slice(1).toLowerCase().replace(/_/g, " ") : "");
 
-export function describe(event: DomainEvent, baseUrl: string): Message {
+/** An event as a message a person can read, in the organization's language and time zone. */
+export function describe(event: DomainEvent, baseUrl: string, region: Region): Message {
+    const day = (iso?: string | null) => (iso ? formatDay(iso, region) : "");
+    const range = (from: string, to: string) => formatDayRange(from, to, region);
+    const time = (iso?: string | null) => (iso ? formatMoment(iso, region, "time") : "");
     const d = event.data ?? {};
     switch (event.type) {
         case "leave.requested":
@@ -27,16 +29,16 @@ export function describe(event: DomainEvent, baseUrl: string): Message {
         case "leave.rejected":
         case "leave.cancelled": {
             const r = d.request;
-            const verb = { "leave.requested": "requested", "leave.approved": "approved", "leave.rejected": "rejected", "leave.cancelled": "cancelled" }[event.type];
-            const range = r.startDate === r.endDate ? day(r.startDate) : `${day(r.startDate)} – ${day(r.endDate)}`;
+            const verb = { "leave.requested": "requested", "leave.approved": "approved", "leave.rejected": "declined", "leave.cancelled": "cancelled" }[event.type];
+            const dates = range(r.startDate, r.endDate), type = r.typeName ?? `${cap(r.type)} leave`;
             return {
                 title: event.type === "leave.requested" ? `Leave request from ${who(d.user)}` : `Leave ${verb}: ${who(d.user)}`,
-                text: `${cap(r.type)} leave, ${range} (${r.duration} day${r.duration === 1 ? "" : "s"})${r.reason ? `. Reason: ${r.reason}` : ""}`,
+                text: `${type}, ${dates} (${r.duration} day${r.duration === 1 ? "" : "s"})${r.reason ? `. Reason: ${r.reason}` : ""}`,
                 link: `${baseUrl}/leave`,
                 facts: [
                     ["Employee", who(d.user)],
-                    ["Type", cap(r.type)],
-                    ["Dates", range],
+                    ["Type", type],
+                    ["Dates", dates],
                     ["Days", String(r.duration)],
                     ...(d.approver ? ([["Decided by", who(d.approver)]] as [string, string][]) : []),
                 ],
@@ -58,9 +60,9 @@ export function describe(event: DomainEvent, baseUrl: string): Message {
                 title: `${who(d.user)} was clocked out automatically`,
                 text: d.log.reason === "OUT_OF_RANGE"
                     ? "They left the office geofence during an office session."
-                    : `The session was open longer than the ${d.maxHours ?? 12} hour limit. Submit a regularisation if the time is wrong.`,
+                    : `The session was open longer than the ${d.maxHours ?? 12} hour limit. Ask for a correction if the time is wrong.`,
                 link: `${baseUrl}/attendance`,
-                facts: [["Clocked in", `${day(d.log.loginTime)} ${time(d.log.loginTime)}`], ["Clocked out", `${time(d.log.logoutTime)}`]],
+                facts: [["Clocked in", formatMoment(d.log.loginTime, region)], ["Clocked out", formatMoment(d.log.logoutTime, region)]],
                 recipients: emails(d.user, d.manager),
             };
         case "attendance.regularization_requested":
@@ -90,9 +92,9 @@ export function describe(event: DomainEvent, baseUrl: string): Message {
                 .map((a: any) => `${a.name}: ${a.shift.name} (${a.shift.startTime}–${a.shift.endTime})`);
             return {
                 title: `Rota ${verb} for ${d.team?.name ?? "team"}`,
-                text: `${day(g.startDate)} – ${day(g.endDate)}${lines.length ? "\n" + lines.join("\n") : ""}`,
+                text: `${range(g.startDate, g.endDate)}${lines.length ? "\n" + lines.join("\n") : ""}`,
                 link: `${baseUrl}/rota`,
-                facts: [["Team", d.team?.name ?? ""], ["Period", `${day(g.startDate)} – ${day(g.endDate)}`]],
+                facts: [["Team", d.team?.name ?? ""], ["Period", range(g.startDate, g.endDate)]],
                 recipients: event.type === "rota.deleted" ? [] : emails(...(d.assignments ?? []).map((a: any) => ({ id: a.memberId, name: a.name, email: a.email }))),
             };
         }

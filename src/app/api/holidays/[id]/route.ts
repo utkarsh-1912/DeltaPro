@@ -3,7 +3,4 @@ import { deleteHoliday } from "@/services/holidays";
 
 export const dynamic = "force-dynamic";
 
-export const DELETE = route<{ id: string }>(async ({ user, params }) => {
-    await deleteHoliday(user, params.id);
-    return { ok: true };
-}, { roles: PEOPLE_ADMIN_ROLES });
+export const DELETE = route<{ id: string }>(async ({ user, params }) => deleteHoliday(user, params.id), { roles: PEOPLE_ADMIN_ROLES });

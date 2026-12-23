@@ -1,137 +1,133 @@
 "use client";
 
 import * as React from "react";
-import { useSession } from "next-auth/react";
-import { format, isPast } from "date-fns";
-import { ClipboardCheck, Loader2, LogIn, LogOut, Plus } from "lucide-react";
+import { ClipboardCheck, Loader2, Pencil, Plus, Trash2, UserRoundCog } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { EmptyState, FieldLabel, PageHeader, Panel, PersonAvatar, Segmented, Stat, StatGrid, StatusPill } from "@/components/page";
-import { UpgradeNotice, api, useApi } from "@/components/use-api";
+import { EmptyState, PageHeader, PageSkeleton, PageTabs, Panel, PersonAvatar, Skeleton, StatusPill, Tag } from "@/components/page";
+import { api, useApi } from "@/components/use-api";
+import { useRegion } from "@/components/region";
+import { ConfirmDialog, LoadError, Progress, messageOf, personName, useMe, usePeople, type PersonLite } from "@/components/work/shared";
+import { ReassignDialog, StartDialog, TemplateDialog, ownerLabel, type Kind, type Template, type Templates } from "@/components/work/checklist-dialogs";
+import { cn } from "@/lib/utils";
 
-type Kind = "ONBOARDING" | "OFFBOARDING";
+type ChecklistTask = { id: string; title: string; owner: string; assigneeId: string | null; assignee: { id: string; name: string | null } | null; dueDate: string | null; done: boolean };
+type Checklist = { id: string; kind: Kind; status: "OPEN" | "DONE"; startDate: string; user: PersonLite; tasks: ChecklistTask[] };
+type MyTask = ChecklistTask & { checklist: { id: string; kind: Kind; user: { id: string; name: string | null } } };
+type Tab = "mine" | "open" | "done" | "templates";
 
-function StartDialog({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
+const isOverdue = (t: ChecklistTask, today: string) => !t.done && !!t.dueDate && t.dueDate.slice(0, 10) < today;
+/** Open tasks by due date, so overdue ones come first, then what is finished. */
+const inOrder = (a: ChecklistTask, b: ChecklistTask) => Number(a.done) - Number(b.done) || (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999");
+
+function TaskRow({ task, about, canTick, onReassign, onTicked }: { task: ChecklistTask; about?: string; canTick: boolean; onReassign?: () => void; onTicked: () => void }) {
+  const fmt = useRegion();
   const { toast } = useToast();
-  const people = useApi<any[]>("/api/employees");
-  const templates = useApi<any>("/api/onboarding/templates");
-  const [form, setForm] = React.useState({ userId: "", kind: "ONBOARDING" as Kind, templateId: "default", startDate: format(new Date(), "yyyy-MM-dd") });
-  const [saving, setSaving] = React.useState(false);
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      await api("/api/onboarding/checklists", { method: "POST", json: { ...form, templateId: form.templateId === "default" ? null : form.templateId } });
-      toast({ title: "Checklist started", description: "Owners have been notified of their tasks." });
-      onSaved();
-    } catch (err: any) {
-      toast({ variant: "destructive", title: "Not started", description: err.message });
-    } finally {
-      setSaving(false);
-    }
+  const [busy, setBusy] = React.useState(false);
+  const late = isOverdue(task, fmt.today());
+  const tick = async () => {
+    setBusy(true);
+    try { await api(`/api/onboarding/tasks/${task.id}`, { method: "PATCH", json: { done: !task.done } }); onTicked(); }
+    catch (e) { toast({ variant: "destructive", title: "The task wasn’t updated", description: messageOf(e) }); }
+    finally { setBusy(false); }
   };
-  const forKind = (templates.data?.templates ?? []).filter((t: any) => t.kind === form.kind);
+  const id = `ck-${task.id}`;
   return (
-    <Dialog open onOpenChange={o => !o && onClose()}>
-      <DialogContent className="sm:max-w-lg">
-        <form onSubmit={submit} className="space-y-4">
-          <DialogHeader><DialogTitle>Start a checklist</DialogTitle><DialogDescription>Tasks are assigned to HR, IT, the manager and the employee. Offboarding adds a return task for each asset they hold.</DialogDescription></DialogHeader>
-          <Segmented value={form.kind} onChange={v => setForm({ ...form, kind: v, templateId: "default" })} options={[{ value: "ONBOARDING", label: "Onboarding", icon: LogIn }, { value: "OFFBOARDING", label: "Offboarding", icon: LogOut }]} />
-          <div className="space-y-2"><FieldLabel>Employee</FieldLabel>
-            <Select value={form.userId} onValueChange={v => setForm({ ...form, userId: v })}><SelectTrigger><SelectValue placeholder="Choose" /></SelectTrigger>
-              <SelectContent>{(people.data ?? []).map(p => <SelectItem key={p.id} value={p.id}>{p.name ?? p.email}</SelectItem>)}</SelectContent></Select>
-          </div>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="space-y-2"><FieldLabel>Template</FieldLabel>
-              <Select value={form.templateId} onValueChange={v => setForm({ ...form, templateId: v })}><SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent><SelectItem value="default">Standard ({templates.data?.defaults?.[form.kind]?.length ?? 0} tasks)</SelectItem>{forKind.map((t: any) => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent></Select>
-            </div>
-            <div className="space-y-2"><FieldLabel htmlFor="ob-date">{form.kind === "ONBOARDING" ? "Joining date" : "Last working day"}</FieldLabel><Input id="ob-date" type="date" required value={form.startDate} onChange={e => setForm({ ...form, startDate: e.target.value })} /></div>
-          </div>
-          <DialogFooter><Button type="button" variant="ghost" onClick={onClose}>Cancel</Button><Button type="submit" disabled={!form.userId || saving}>{saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Start</Button></DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <li className="flex items-start gap-3 px-4 py-2.5 text-[13px]">
+      <span className="flex h-5 w-4 shrink-0 items-center">{busy ? <Loader2 className="h-4 w-4 animate-spin" aria-label="Saving" /> : <Checkbox id={id} checked={task.done} disabled={!canTick} onCheckedChange={tick} />}</span>
+      <div className="min-w-0 flex-1">
+        <label htmlFor={id} className={cn("break-words", canTick && "cursor-pointer", task.done && "text-muted-foreground line-through")}>{task.title}</label>
+        <p className="text-[12px] text-muted-foreground">{about ?? (task.assignee ? personName(task.assignee) : "Nobody assigned")}{!about && `, as ${ownerLabel(task.owner)}`}</p>
+      </div>
+      {task.dueDate && <span className={cn("shrink-0 text-[12px]", late ? "font-medium text-destructive" : "text-muted-foreground")}>{late ? "Overdue, " : task.done ? "" : "Due "}{fmt.day(task.dueDate, "short")}</span>}
+      {onReassign && !task.done && <Button variant="ghost" size="icon" className="-my-1 h-7 w-7" aria-label={`Reassign “${task.title}”`} onClick={onReassign}><UserRoundCog className="h-3.5 w-3.5" /></Button>}
+    </li>
   );
 }
 
-function ChecklistCard({ c, me, isHr, onChanged }: { c: any; me?: string; isHr: boolean; onChanged: () => void }) {
-  const { toast } = useToast();
-  const [busy, setBusy] = React.useState<string | null>(null);
-  const done = c.tasks.filter((t: any) => t.done).length;
-  const pct = c.tasks.length ? Math.round((done / c.tasks.length) * 100) : 0;
-  const toggle = async (t: any) => {
-    setBusy(t.id);
-    try { await api(`/api/onboarding/tasks/${t.id}`, { method: "PATCH", json: { done: !t.done } }); onChanged(); }
-    catch (e: any) { toast({ variant: "destructive", title: "Not updated", description: e.message }); }
-    finally { setBusy(null); }
-  };
+function ChecklistPanel({ c, onReassign, onChanged }: { c: Checklist; onReassign: (t: ChecklistTask) => void; onChanged: () => void }) {
+  const me = useMe();
+  const fmt = useRegion();
+  const done = c.tasks.filter(t => t.done).length, late = c.tasks.filter(t => isOverdue(t, fmt.today())).length;
   return (
     <Panel
-      title={<span className="flex items-center gap-3"><PersonAvatar name={c.user.name} image={c.user.image} size="sm" />{c.user.name}</span>}
-      description={`${c.kind === "ONBOARDING" ? "Joins" : "Leaves"} ${format(new Date(c.startDate), "d MMM yyyy")} · ${done} of ${c.tasks.length} done`}
-      actions={<StatusPill status={c.status === "DONE" ? "DONE" : "IN_PROGRESS"} label={c.kind === "ONBOARDING" ? "Onboarding" : "Offboarding"} />}
-      bodyClassName="p-0"
+      title={<span className="flex items-center gap-2.5"><PersonAvatar name={personName(c.user)} image={c.user.image} size="sm" />{personName(c.user)}</span>}
+      description={`${c.kind === "ONBOARDING" ? "First day" : "Last day"} ${fmt.day(c.startDate)}. ${done} of ${c.tasks.length} done.`}
+      actions={<>{late > 0 && <StatusPill status="OVERDUE" label={`${late} overdue`} />}<Tag>{c.kind === "ONBOARDING" ? "Joining" : "Leaving"}</Tag></>}
     >
-      <div className="h-1 bg-secondary"><div className="h-full bg-signal transition-[width] duration-700" style={{ width: `${pct}%` }} /></div>
-      <ul>
-        {c.tasks.map((t: any) => {
-          const canTick = t.assigneeId === me || isHr;
-          const overdue = !t.done && t.dueDate && isPast(new Date(t.dueDate));
-          return (
-            <li key={t.id} className="flex items-center gap-3 border-b px-6 py-3 last:border-0">
-              {busy === t.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <Checkbox checked={t.done} disabled={!canTick} onCheckedChange={() => toggle(t)} aria-label={t.title} />}
-              <span className={`min-w-0 flex-1 text-sm ${t.done ? "text-muted-foreground line-through" : ""}`}>{t.title}</span>
-              <span className="hidden font-mono-label text-muted-foreground sm:inline">{t.owner}{t.assignee ? ` · ${t.assignee.name}` : ""}</span>
-              {t.dueDate && <span className={`font-mono text-[11px] ${overdue ? "text-destructive" : "text-muted-foreground"}`}>{format(new Date(t.dueDate), "d MMM")}</span>}
-            </li>
-          );
-        })}
-      </ul>
+      <div className="px-4 pt-3"><Progress value={c.tasks.length ? (done / c.tasks.length) * 100 : 0} label={`${personName(c.user)}’s checklist`} done={c.status === "DONE"} /></div>
+      <ul className="mt-2 divide-y">{[...c.tasks].sort(inOrder).map(t => <TaskRow key={t.id} task={t} canTick={me.isHr || t.assigneeId === me.id} onReassign={me.isHr ? () => onReassign(t) : undefined} onTicked={onChanged} />)}</ul>
     </Panel>
   );
 }
 
-export default function OnboardingPage() {
-  const { data: session } = useSession();
-  const role = session?.user?.role ?? "USER";
-  const isHr = ["ADMIN", "HR"].includes(role);
-  const [status, setStatus] = React.useState<"OPEN" | "DONE">("OPEN");
-  const [starting, setStarting] = React.useState(false);
-  const list = useApi<any[]>(`/api/onboarding/checklists?status=${status}`);
-  const mine = useApi<any[]>("/api/onboarding/tasks");
+function TemplatesTab({ data, onChanged }: { data: Templates; onChanged: () => void }) {
+  const [editing, setEditing] = React.useState<Template | "new" | null>(null);
+  const [removing, setRemoving] = React.useState<Template | null>(null);
+  return (
+    <>
+      <Panel title="Your templates" description="Start a checklist from one of these, or from the standard list." actions={<Button size="sm" onClick={() => setEditing("new")}><Plus /> New template</Button>}>
+        {data.templates.length === 0 ? <EmptyState icon={ClipboardCheck} title="No templates yet" description="Until you add one, checklists use the standard list." /> : (
+          <ul className="divide-y">
+            {data.templates.map(t => (
+              <li key={t.id} className="flex items-center gap-3 px-4 py-2.5">
+                <div className="min-w-0 flex-1"><p className="truncate text-[13.5px] font-medium">{t.name}</p><p className="text-[12px] text-muted-foreground">{t.kind === "ONBOARDING" ? "Joining" : "Leaving"}, {t.items.length} {t.items.length === 1 ? "task" : "tasks"}</p></div>
+                <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`Edit ${t.name}`} onClick={() => setEditing(t)}><Pencil className="h-3.5 w-3.5" /></Button>
+                <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`Delete ${t.name}`} onClick={() => setRemoving(t)}><Trash2 className="h-3.5 w-3.5" /></Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+      {editing && <TemplateDialog template={editing === "new" ? null : editing} defaults={data.defaults} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); onChanged(); }} />}
+      {removing && <ConfirmDialog title={`Delete ${removing.name}?`} description="The template is removed. Checklists already started from it keep their tasks." action="Delete template" onClose={() => setRemoving(null)} onConfirm={async () => { await api(`/api/onboarding/templates/${removing.id}`, { method: "DELETE" }); onChanged(); }} />}
+    </>
+  );
+}
 
-  if (list.error?.status === 402) return <div className="space-y-8"><PageHeader eyebrow="People · Onboarding" title="Onboarding" /><UpgradeNotice error={list.error} isAdmin={role === "ADMIN"} /></div>;
-  const rows = list.data ?? [];
-  const myOpen = mine.data ?? [];
-  const overdue = myOpen.filter(t => t.dueDate && isPast(new Date(t.dueDate))).length;
+export default function OnboardingPage() {
+  const me = useMe();
+  const fmt = useRegion();
+  const { toast } = useToast();
+  const [tab, setTab] = React.useState<Tab>("mine");
+  const [starting, setStarting] = React.useState(false);
+  const [moving, setMoving] = React.useState<ChecklistTask | null>(null);
+  const mine = useApi<MyTask[]>("/api/onboarding/tasks");
+  const list = useApi<Checklist[]>("/api/onboarding/checklists");
+  const templates = useApi<Templates>(me.isHr ? "/api/onboarding/templates" : null);
+  const people = usePeople(me.isHr);
+  const active = (people.data ?? []).filter(p => p.isActive !== false);
+  const today = fmt.today();
+  const error = mine.error ?? list.error;
+  const refresh = () => { mine.reload(); list.reload(); };
+
+  if (error) return <div className="space-y-5"><PageHeader title="Onboarding and offboarding" /><LoadError error={error} what="checklists" onRetry={refresh} /></div>;
+  if (!mine.data || !list.data) return <PageSkeleton />;
+
+  const myTasks = [...mine.data].sort(inOrder);
+  const overdueIn = (c: Checklist) => c.tasks.filter(t => isOverdue(t, today)).length;
+  const open = list.data.filter(c => c.status === "OPEN").sort((a, b) => overdueIn(b) - overdueIn(a) || a.startDate.localeCompare(b.startDate));
+  const done = list.data.filter(c => c.status === "DONE");
+  const shown = tab === "done" ? done : open;
+  const start = me.isHr && <Button disabled={!templates.data || !people.data} onClick={() => setStarting(true)}><Plus /> Start checklist</Button>;
 
   return (
-    <div className="space-y-8">
-      <PageHeader
-        eyebrow="People · Onboarding"
-        title="Onboarding & offboarding"
-        description="Checklists that hand every joiner and leaver the right tasks, owners and due dates."
-        actions={<>
-          <Segmented value={status} onChange={setStatus} options={[{ value: "OPEN", label: "In progress" }, { value: "DONE", label: "Completed" }]} />
-          {isHr && <Button onClick={() => setStarting(true)}><Plus className="mr-2 h-4 w-4" />Start checklist</Button>}
-        </>}
-      />
-      <StatGrid>
-        <Stat label="Joining" value={rows.filter(r => r.kind === "ONBOARDING").length} icon={LogIn} tone="signal" />
-        <Stat label="Leaving" value={rows.filter(r => r.kind === "OFFBOARDING").length} icon={LogOut} />
-        <Stat label="My open tasks" value={myOpen.length} hint={overdue ? `${overdue} overdue` : "on track"} tone={overdue ? "danger" : "ok"} icon={ClipboardCheck} />
-      </StatGrid>
-      {list.loading && !rows.length ? <p className="text-sm text-muted-foreground">Loading…</p> : rows.length === 0 ? (
-        <Panel><EmptyState icon={ClipboardCheck} title={status === "OPEN" ? "No checklists in progress" : "No completed checklists"} description={isHr ? "Start one when someone accepts an offer or resigns." : "Checklists you are part of appear here."} /></Panel>
-      ) : (
-        <div className="grid gap-6 xl:grid-cols-2">{rows.map(c => <ChecklistCard key={c.id} c={c} me={session?.user?.id} isHr={isHr} onChanged={() => { list.reload(); mine.reload(); }} />)}</div>
-      )}
-      {starting && <StartDialog onClose={() => setStarting(false)} onSaved={() => { setStarting(false); list.reload(); }} />}
+    <div className="space-y-5">
+      <PageHeader title="Onboarding and offboarding" description="Who has to do what when someone starts or leaves, and by when." actions={start} />
+      <PageTabs className="overflow-x-auto" value={tab} onChange={setTab} tabs={[{ value: "mine", label: "My tasks", count: myTasks.length }, { value: "open", label: "In progress", count: open.length }, { value: "done", label: "Finished", count: done.length }, ...(me.isHr ? [{ value: "templates" as Tab, label: "Templates" }] : [])]} />
+      {tab === "mine" ? (
+        <div className="surface">
+          {myTasks.length === 0 ? <EmptyState icon={ClipboardCheck} title="Nothing for you to do" description="Tasks you are given when someone joins or leaves appear here." />
+            : <ul className="divide-y">{myTasks.map(t => <TaskRow key={t.id} task={t} canTick about={t.checklist.user.id === me.id ? `Your ${t.checklist.kind === "ONBOARDING" ? "first days" : "last days"}` : `${personName(t.checklist.user)} is ${t.checklist.kind === "ONBOARDING" ? "joining" : "leaving"}`} onTicked={refresh} />)}</ul>}
+        </div>
+      ) : tab === "templates" ? (
+        templates.error ? <LoadError error={templates.error} what="templates" onRetry={templates.reload} /> : templates.data ? <TemplatesTab data={templates.data} onChanged={templates.reload} /> : <Skeleton className="h-64" />
+      ) : shown.length === 0 ? (
+        <div className="surface"><EmptyState icon={ClipboardCheck} title={tab === "open" ? "No checklists in progress" : "No finished checklists"} description={me.isHr ? "Start one when someone accepts an offer or resigns." : "Checklists you take part in appear here."} action={tab === "open" ? start || undefined : undefined} /></div>
+      ) : <div className="grid items-start gap-4 xl:grid-cols-2">{shown.map(c => <ChecklistPanel key={c.id} c={c} onReassign={setMoving} onChanged={refresh} />)}</div>}
+      {starting && templates.data && <StartDialog people={people.data ?? []} templates={templates.data} onClose={() => setStarting(false)} onSaved={() => { setStarting(false); setTab("open"); toast({ title: "Checklist started" }); refresh(); }} />}
+      {moving && <ReassignDialog task={moving} people={active} onClose={() => setMoving(null)} onSaved={() => { setMoving(null); refresh(); }} />}
     </div>
   );
 }

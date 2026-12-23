@@ -1,9 +1,0 @@
-{
-  "landingHero": {
-    "src": "https://picsum.photos/seed/scheduling/1200/800",
-    "width": 1200,
-    "height": 800,
-    "alt": "A person organizing a schedule on a calendar",
-    "hint": "scheduling calendar"
-  }
-}

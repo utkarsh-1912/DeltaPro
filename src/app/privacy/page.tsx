@@ -1,126 +1,77 @@
-"use client";
+import type { Metadata } from "next";
+import { LegalPage, Operator } from "@/components/work/legal";
 
-import { motion } from "framer-motion";
-import { Card, CardContent } from "@/components/ui/card";
-import Link from "next/link";
-import { ArrowLeft, ShieldCheck, Eye, Lock, FileText, Database } from "lucide-react";
+export const metadata: Metadata = { title: "Privacy", description: "What DeltaPro stores about people, who can see it and where it can go." };
+
+const SECTIONS = [
+  { title: "Who is responsible", body: <>
+    <p>DeltaPro is used by organizations to manage their own people. Your organization decides what to record about you and which features to use. The operator of this site runs the software for it.</p>
+    <Operator />
+    <p>If your question is about your own record, ask your HR team or an admin in your organization first.</p>
+  </> },
+  { title: "What is stored", body: <>
+    <p>Depending on what your organization uses, DeltaPro can hold:</p>
+    <ul>
+      <li>Your account: name, email address, picture link, role, and a one-way hash of your password. If you sign in with Google or Microsoft, the link to that account and the sign-in tokens it returns.</li>
+      <li>Your work record: employee number, department, job title, manager, phone number, emergency contact, start date, location, time zone and the way you are employed.</li>
+      <li>Working time: rotas, swaps, cover requests and any reason given, clock-in and clock-out times, corrections, and whether you worked from home.</li>
+      <li>Your position when you clock in or out, if your organization limits this to a place of work. It is the coordinates, their accuracy and the distance from that place.</li>
+      <li>Time off: dates, type, balances and any reason you write. A reason or a sick leave request can say something about your health.</li>
+      <li>Pay: salary, payslips, expense claims and receipts, contractor invoices, and the tax and bank numbers payroll needs in your country.</li>
+      <li>Performance: goals, reviews, ratings and feedback.</li>
+      <li>Work content: tasks, comments, knowledge pages, documents, checklists and equipment you have been given.</li>
+      <li>Records of use: notifications, devices you turned them on for, apps you connected, and a log of important changes with who made them.</li>
+    </ul>
+  </> },
+  { title: "What it is used for", body: <p>The software uses this information to do the jobs your organization set it up for: planning shifts, recording time, deciding requests, calculating pay, running reviews, sending notifications and showing who changed what. It has no advertising and no analytics or tracking scripts.</p> },
+  { title: "Who can see it", body: <>
+    <p>Each organization’s data is kept separate from every other’s. Inside your organization:</p>
+    <ul>
+      <li>Colleagues can see your name, email, phone number, job title and team, and rotas and time off dates that affect them.</li>
+      <li>Your manager can also see and decide your time off, attendance corrections and claims, and read your personal documents and submitted reviews.</li>
+      <li>HR and admins can see your full record, including pay.</li>
+      <li>Peer reviews about you go to your manager and HR. You are not shown them.</li>
+      <li>Private feedback is visible to the sender, the person it is for, that person’s manager and HR.</li>
+    </ul>
+    <p>The people who run the servers and database for the operator may have technical access to what is stored there.</p>
+  </> },
+  { title: "Where it can go", body: <>
+    <p>Data stays in DeltaPro’s database unless one of these is switched on. Each service then handles what it receives under its own terms, and may be in another country.</p>
+    <ul>
+      <li>Sign-in with Google or Microsoft.</li>
+      <li>Email, sent through Resend or SendGrid.</li>
+      <li>A file storage service, if the operator uses one for uploaded documents and receipts. The files are private there, and a link to open one works for a minute.</li>
+      <li>Notifications you turn on for a device. They pass through your browser maker’s push service, encrypted so it can’t read them.</li>
+      <li>Plugins an admin connects. These include Slack, Microsoft Teams, Google Calendar, Outlook, Jira, GitHub, Zoho People, other HR systems, attendance devices and webhooks. The plugin’s page lists what it sends. This can include names, work emails, dates, shifts, tasks and the reason given for time off.</li>
+      <li>Paddle, if an admin buys a plan online. It gets what the buyer enters at checkout, the plan, the number of seats and an internal id for the organization. DeltaPro never sees card numbers.</li>
+      <li>Google Gemini, if the operator turns on AI features. An explanation of a rota sends the team name, dates, names, shifts and who was on leave. The built-in assistant may send the sentence you typed.</li>
+      <li>An outside AI assistant that you connect yourself. It can read only what you allow, and never pay, bank or tax details, documents or reviews.</li>
+      <li>A message service that alerts the operator when a background job fails.</li>
+    </ul>
+  </> },
+  { title: "How it is protected", body: <p>Passwords are stored only as hashes. Tax and bank numbers, and the credentials of connected services, are encrypted before they are saved, and the numbers are shown shortened on screen. Access is checked on the server for each request. No system is free of risk, and these measures don’t remove it.</p> },
+  { title: "How long it is kept", body: <>
+    <p>This is how the software behaves by default. It isn’t a promise about how long your organization or the operator keeps copies elsewhere, such as backups and exports.</p>
+    <ul>
+      <li>Finished deliveries to connected services are cleared after about 30 days, and notifications after about 180 days.</li>
+      <li>Expired password reset links are cleared daily.</li>
+      <li>Everything else stays until someone deletes it, or an admin erases your data after you leave.</li>
+    </ul>
+    <p>Erasing replaces your name and email, and removes your picture, password, phone number, emergency contact, bank details, recorded positions, reasons for time off, notifications, connected apps and personal documents. Payslips, submitted invoices, tax numbers, attendance hours, expense receipts and the change log are kept. Text that others wrote, such as comments and reviews, isn’t searched for your name.</p>
+  </> },
+  { title: "Your choices", body: <>
+    <ul>
+      <li>Download a copy of the data held about you from Settings. Peer reviews and the full tax and bank numbers are left out of the file.</li>
+      <li>Ask HR to correct anything that is wrong.</li>
+      <li>Disconnect an outside assistant at any time.</li>
+      <li>Ask your organization to erase your data after you leave.</li>
+    </ul>
+    <p>The law where you live may give you more rights than these, and the right to complain to a data protection authority.</p>
+  </> },
+  { title: "Cookies and browser storage", body: <p>DeltaPro sets cookies that keep you signed in and protect sign-in forms. Your browser also remembers display choices, such as the theme, the menu layout and the last team you opened. If you turn on notifications for a device, it also keeps the small script that shows them. None of these are used to follow you on other sites.</p> },
+  { title: "Changes to this page", body: <p>The date at the top changes when this page does.</p> },
+];
 
 export default function PrivacyPage() {
-    const lastUpdated = new Date().toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric'
-    });
-
-    return (
-        <div className="min-h-screen bg-background relative overflow-hidden">
-            {/* Background Orbs */}
-            <div className="absolute top-0 -left-4 w-72 h-72 bg-signal/10 rounded-full mix-blend-multiply filter blur-3xl opacity-30 animate-blob" />
-            <div className="absolute bottom-0 -right-4 w-72 h-72 bg-primary/10 rounded-full mix-blend-multiply filter blur-3xl opacity-30 animate-blob animation-delay-2000" />
-
-            <div className="container mx-auto px-4 py-20 relative z-10">
-                <motion.div
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="max-w-4xl mx-auto"
-                >
-                    <Link href="/" className="group inline-flex items-center gap-2 text-sm font-bold text-muted-foreground hover:text-primary transition-colors mb-12">
-                        <div className="h-8 w-8 rounded-xl bg-muted/50 flex items-center justify-center group-hover:bg-primary/10 group-hover:text-primary transition-all">
-                            <ArrowLeft className="h-4 w-4" />
-                        </div>
-                        Back to Home
-                    </Link>
-
-                    <header className="space-y-4 mb-12">
-                        <motion.div
-                            initial={{ opacity: 0, x: -20 }}
-                            animate={{ opacity: 1, x: 0 }}
-                            className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-signal/10 text-emerald-600 text-xs font-semibold font-mono uppercase tracking-[0.12em]"
-                        >
-                            <ShieldCheck className="h-3 w-3" /> Data Security
-                        </motion.div>
-                        <h1 className="text-3xl md:text-5xl font-semibold tracking-tight leading-none">
-                            Privacy <span className="text-emerald-500">Policy.</span>
-                        </h1>
-                        <p className="text-muted-foreground font-medium font-mono uppercase tracking-[0.12em] text-xs">
-                            Last Updated: {lastUpdated}
-                        </p>
-                    </header>
-
-                    <Card className="border bg-background/50 overflow-hidden rounded-2xl">
-                        <CardContent className="p-8 md:p-12 space-y-12">
-
-                            <section className="space-y-4">
-                                <div className="flex items-center gap-3 text-emerald-500 mb-2">
-                                    <div className="h-10 w-10 rounded-xl bg-signal/10 flex items-center justify-center">
-                                        <Eye className="h-5 w-5" />
-                                    </div>
-                                    <h2 className="text-2xl font-semibold tracking-tight">Information Transparency</h2>
-                                </div>
-                                <p className="text-muted-foreground leading-relaxed font-medium">
-                                    At DeltaPro by <Link href="https://utkristi-io.netlify.app" className="text-primary hover:underline">Utkristi.io</Link>, we believe in absolute transparency. As a demonstration project, our primary goal is to showcase workforce management capabilities while respecting your digital boundaries.
-                                </p>
-                            </section>
-
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                                <div className="p-6 rounded-2xl bg-muted/30 border border-border/40 space-y-4">
-                                    <div className="h-10 w-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
-                                        <Database className="h-5 w-5" />
-                                    </div>
-                                    <h3 className="text-lg font-semibold">Data Collection</h3>
-                                    <ul className="space-y-3 text-sm text-muted-foreground font-medium">
-                                        <li className="flex gap-2">
-                                            <div className="h-1.5 w-1.5 rounded-full bg-primary mt-1.5 shrink-0" />
-                                            Account details (Name, Email)
-                                        </li>
-                                        <li className="flex gap-2">
-                                            <div className="h-1.5 w-1.5 rounded-full bg-primary mt-1.5 shrink-0" />
-                                            Workforce structure and schedules
-                                        </li>
-                                        <li className="flex gap-2">
-                                            <div className="h-1.5 w-1.5 rounded-full bg-primary mt-1.5 shrink-0" />
-                                            Attendance logs and coordinates
-                                        </li>
-                                    </ul>
-                                </div>
-
-                                <div className="p-6 rounded-2xl bg-muted/30 border border-border/40 space-y-4">
-                                    <div className="h-10 w-10 rounded-xl bg-signal/10 text-signal flex items-center justify-center">
-                                        <Lock className="h-5 w-5" />
-                                    </div>
-                                    <h3 className="text-lg font-semibold">How We Use It</h3>
-                                    <p className="text-sm text-muted-foreground font-medium leading-relaxed">
-                                        Personalized data is exclusively used to power the scheduling engine. We do not sell your data, use it for advertising, or share it with third parties outside of essential infrastructure providers.
-                                    </p>
-                                </div>
-                            </div>
-
-                            <section className="space-y-4 pt-4">
-                                <div className="flex items-center gap-3 text-foreground mb-2">
-                                    <div className="h-10 w-10 rounded-xl bg-muted flex items-center justify-center">
-                                        <FileText className="h-5 w-5" />
-                                    </div>
-                                    <h2 className="text-2xl font-semibold tracking-tight">Rights & Control</h2>
-                                </div>
-                                <p className="text-muted-foreground leading-relaxed font-medium">
-                                    As the platform evolves, you retain full control over your organization's data. You can request data deletion at any time by contacting our engineering team. We prioritize your right to be forgotten in accordance with global privacy standard practices.
-                                </p>
-                            </section>
-
-                            <footer className="pt-8 border-t border-border/40 flex flex-col sm:flex-row items-center justify-between gap-4">
-                                <p className="text-xs font-medium text-muted-foreground font-mono uppercase tracking-[0.12em]">
-                                    Secure Workforce Intelligence
-                                </p>
-                                <div className="flex gap-4">
-                                    <Link href="/terms" className="text-xs font-semibold font-mono uppercase tracking-[0.12em] text-primary hover:underline">
-                                        Terms of Service
-                                    </Link>
-                                </div>
-                            </footer>
-                        </CardContent>
-                    </Card>
-                </motion.div>
-            </div>
-        </div>
-    );
+  return <LegalPage title="Privacy" intro="What this software stores about people, who can see it, where it can be sent and what you can do about it." sections={SECTIONS} />;
 }

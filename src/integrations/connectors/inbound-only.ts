@@ -7,11 +7,9 @@ const bearer = (h: Headers) => (h.get("authorization") || "").replace(/^Bearer\s
 export const deviceConnector: Connector = {
     provider: "device",
     name: "Attendance devices",
-    category: "Devices",
-    description: "Accept punches from biometric or badge terminals (ZKTeco, eSSL, Matrix via middleware) as attendance logs.",
     fields: [
         { key: "token", label: "Device token", type: "secret", scope: "credentials", required: true, help: "Devices send Authorization: Bearer <token>." },
-        { key: "timeZoneNote", label: "Notes", type: "text", scope: "config", help: "Timestamps must be ISO 8601 with offset, e.g. 2026-10-19T09:02:00+05:30." },
+        { key: "timeZoneNote", label: "Notes", type: "text", scope: "config", help: "Timestamps must be ISO 8601 with offset, e.g. 2027-03-15T09:02:00+01:00." },
     ],
     supportedEvents: [],
     defaultEvents: [],
@@ -41,8 +39,6 @@ export const deviceConnector: Connector = {
 export const scimConnector: Connector = {
     provider: "scim",
     name: "SCIM provisioning",
-    category: "Identity",
-    description: "Let Okta, Microsoft Entra ID or Google create, update and deactivate DeltaPro users automatically.",
     fields: [
         { key: "token", label: "SCIM bearer token", type: "secret", scope: "credentials", required: true, help: "Paste the same token into your identity provider. Base URL: /api/scim/v2" },
     ],

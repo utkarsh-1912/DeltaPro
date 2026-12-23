@@ -1,350 +1,145 @@
-
 "use client";
 
-import React from "react";
-import { useRotaStore, useRotaStoreActions } from "@/lib/store";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Badge } from "@/components/ui/badge";
-import { Checkbox } from "@/components/ui/checkbox";
-import { motion } from "framer-motion";
-import { startOfWeek, endOfWeek, addDays, format, parseISO } from "date-fns";
-import { LifeBuoy, Download, FileText, Image as ImageIcon } from "lucide-react";
-import { Textarea } from "@/components/ui/textarea";
-import { Button } from "@/components/ui/button";
-import { toPng } from 'html-to-image';
-import { downloadCsv } from "@/lib/utils";
-import { useToast } from "@/hooks/use-toast";
-import { SupportRotaExportImage } from "@/components/support-rota-export-image";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger, DialogDescription } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { AdhocAssignments } from "@/lib/types";
+import * as React from "react";
 import Link from "next/link";
+import { Check, LifeBuoy, Loader2, RotateCcw } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useToast } from "@/hooks/use-toast";
+import { EmptyState, PageHeader, PageSkeleton, PersonAvatar } from "@/components/page";
+import { api } from "@/components/use-api";
+import { NoTeams, RotaPicker, RotaStatus, ShiftChip, TeamPicker, useScheduling } from "@/components/scheduling/shared";
+import { useRegion } from "@/components/region";
+import { cn } from "@/lib/utils";
 
-
-type AdhocNotes = Record<string, string>;
-
-export default function SupportRotaPage() {
-  const { generationHistory, activeGenerationId, shifts } = useRotaStore();
-  const { updateAdhocAssignments } = useRotaStoreActions();
-  const [selectedGenerationId, setSelectedGenerationId] = React.useState<string | null>(activeGenerationId);
-
-  const selectedGeneration = React.useMemo(() =>
-    generationHistory.find(g => g.id === selectedGenerationId)
-    , [generationHistory, selectedGenerationId]);
-
-  const [adhocStatus, setAdhocStatus] = React.useState<AdhocAssignments>({});
-  const [adhocNotes, setAdhocNotes] = React.useState<AdhocNotes>({});
-  const [isExportDialogOpen, setExportDialogOpen] = React.useState(false);
+/** Ad-hoc support duty: who is on call for escalations each week, on top of their shift. */
+function SupportScreen() {
+  const fmt = useRegion();
   const { toast } = useToast();
-  const exportImageRef = React.useRef<HTMLDivElement>(null);
+  const { sel, board, rota, activeId } = useScheduling();
+  const [adhoc, setAdhoc] = React.useState<Record<string, Record<string, boolean>>>({});
+  const [notes, setNotes] = React.useState<Record<string, string>>({});
+  const [saving, setSaving] = React.useState(false);
+  const r = rota.data;
 
   React.useEffect(() => {
-    // When the active rota changes elsewhere, update the selection here if it was the one selected
-    if (activeGenerationId && !selectedGenerationId) {
-      setSelectedGenerationId(activeGenerationId);
+    if (r) {
+      setAdhoc(r.adhoc ?? {});
+      setNotes(r.comments ?? {});
     }
-  }, [activeGenerationId, selectedGenerationId]);
+  }, [r]);
 
-  React.useEffect(() => {
-    if (selectedGeneration) {
-      setAdhocStatus(selectedGeneration.adhoc || {});
-      setAdhocNotes(selectedGeneration.comments || {});
+  if (board.loading && !board.data) return <PageSkeleton />;
+  const b = board.data;
+  if (!b?.team) return <div className="space-y-5"><PageHeader title="Support duty" /><NoTeams /></div>;
+
+  const dirty = r ? JSON.stringify(adhoc) !== JSON.stringify(r.adhoc ?? {}) || JSON.stringify(notes) !== JSON.stringify(r.comments ?? {}) : false;
+  const manage = b.canManage;
+  const shiftById = new Map(b.shifts.map(s => [s.id, s]));
+  const toggle = (memberId: string, week: number) => {
+    if (!manage) return;
+    setAdhoc(prev => ({ ...prev, [memberId]: { ...(prev[memberId] ?? {}), [String(week)]: !prev[memberId]?.[String(week)] } }));
+  };
+  const save = async () => {
+    if (!r) return;
+    setSaving(true);
+    try {
+      await api(`/api/scheduling/rotas/${r.id}`, { method: "PATCH", json: { version: r.version, adhoc, comments: notes } });
+      toast({ title: "Support duty saved" });
+      rota.reload();
+    } catch (e: any) {
+      toast({ variant: "destructive", title: "Not saved", description: e.message });
+    } finally {
+      setSaving(false);
     }
-  }, [selectedGeneration])
-
-  const sortedHistory = React.useMemo(() =>
-    [...generationHistory].sort((a, b) => parseISO(b.startDate).getTime() - parseISO(a.startDate).getTime()),
-    [generationHistory]
-  );
-
-  const shiftMap = React.useMemo(() => new Map(shifts.map(s => [s.id, s])), [shifts]);
-
-  const handleAdhocChange = (memberId: string, weekIndex: number) => {
-    setAdhocStatus(prev => {
-      const memberAdhoc = { ...(prev[memberId] || {}) };
-      memberAdhoc[weekIndex] = !memberAdhoc[weekIndex];
-      return { ...prev, [memberId]: memberAdhoc };
-    });
   };
-
-  const handleNoteChange = (memberId: string, note: string) => {
-    setAdhocNotes(prev => ({ ...prev, [memberId]: note }));
-  };
-
-  const handleSaveChanges = () => {
-    if (!selectedGenerationId) return;
-    updateAdhocAssignments(selectedGenerationId, adhocStatus, adhocNotes);
-    toast({
-      title: "Changes Saved",
-      description: "Your ad-hoc support assignments have been saved."
-    })
-  }
-
-  if (!selectedGeneration) {
-    return (
-      <div className="flex items-center justify-center h-full p-4">
-        <Card className="w-full max-w-lg text-center">
-          <CardHeader>
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-primary/10 mb-4">
-              <LifeBuoy className="h-6 w-6 text-primary" />
-            </div>
-            <CardTitle>No Rota Selected</CardTitle>
-            <CardDescription>
-              {generationHistory.length > 0
-                ? "Select a rota period from the dropdown to begin planning."
-                : "A main rota must be generated before a support rota can be planned."}
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {generationHistory.length > 0 ? (
-              <Select onValueChange={setSelectedGenerationId}>
-                <SelectTrigger className="w-[280px] mx-auto">
-                  <SelectValue placeholder="Select a rota period..." />
-                </SelectTrigger>
-                <SelectContent>
-                  {sortedHistory.map(gen => (
-                    <SelectItem key={gen.id} value={gen.id}>
-                      {format(parseISO(gen.startDate), 'd MMM')} - {format(parseISO(gen.endDate), 'd MMM yyyy')}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            ) : (
-              <Button asChild>
-                <Link href="/dashboard">Go to Dashboard</Link>
-              </Button>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
-  const rotaStartDate = parseISO(selectedGeneration.startDate);
-  const rotaEndDate = parseISO(selectedGeneration.endDate);
-
-  const weeks: { start: Date; end: Date }[] = [];
-  let currentWeekStart = startOfWeek(rotaStartDate, { weekStartsOn: 1 });
-
-  while (currentWeekStart <= rotaEndDate) {
-    const currentWeekEnd = endOfWeek(currentWeekStart, { weekStartsOn: 1 });
-    weeks.push({
-      start: currentWeekStart,
-      end: currentWeekEnd > rotaEndDate ? rotaEndDate : currentWeekEnd
-    });
-    currentWeekStart = addDays(currentWeekStart, 7);
-  }
-
-  const teamMembersInRota = selectedGeneration.teamMembersAtGeneration || [];
-
-  const handleExport = async (formatType: 'csv' | 'png') => {
-    if (!selectedGeneration) return;
-
-    const startDate = parseISO(selectedGeneration.startDate);
-    const filename = `support-rota-${format(startDate, "yyyy-MM-dd")}`;
-
-    if (formatType === 'csv') {
-      const headers = ["Team Member", "Main Shift"];
-      weeks.forEach((week, index) => {
-        headers.push(`On Ad-hoc (Week ${index + 1} - ${format(week.start, 'd MMM')})`);
-      });
-      headers.push("Ad-hoc Note");
-
-      const rows = teamMembersInRota.map(member => {
-        const shiftId = selectedGeneration.assignments[member.id];
-        const shift = shiftId ? shiftMap.get(shiftId) : null;
-        const row: (string | number)[] = [member.name, shift ? shift.name : "Off"];
-
-        weeks.forEach((_, weekIndex) => {
-          const isOnAdhoc = !!adhocStatus[member.id]?.[weekIndex];
-          row.push(isOnAdhoc ? "Yes" : "No");
-        });
-        row.push(adhocNotes[member.id] || "");
-        return row;
-      });
-
-      downloadCsv([headers, ...rows], `${filename}.csv`);
-      toast({
-        title: "Export Successful",
-        description: "Your support rota has been downloaded as a CSV file.",
-      });
-    } else if (formatType === 'png') {
-      if (exportImageRef.current) {
-        try {
-          const fontCssResponse = await fetch(
-            'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap'
-          );
-          const fontCss = await fontCssResponse.text();
-
-          const dataUrl = await toPng(exportImageRef.current, {
-            cacheBust: true,
-            pixelRatio: 2,
-            fontEmbedCSS: fontCss,
-            backgroundColor: 'white',
-          });
-
-          const link = document.createElement('a');
-          link.download = `${filename}.png`;
-          link.href = dataUrl;
-          link.click();
-          toast({
-            title: "Export Successful",
-            description: "Your support rota has been downloaded as a PNG image.",
-          });
-        } catch (err) {
-          console.error(err);
-          toast({
-            variant: "destructive",
-            title: "Export Failed",
-            description: "Could not generate image.",
-          });
-        }
-      }
-    }
-
-    setExportDialogOpen(false);
-  };
-
+  const weekCount = (w: number) => Object.values(adhoc).filter(x => x?.[String(w)]).length;
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.5 }}
-      className="p-4 sm:p-6"
-    >
-      <Card>
-        <CardHeader className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-          <div>
-            <CardTitle>Ad-hoc Support Planning</CardTitle>
-            <CardDescription>
-              Assign team members to ad-hoc support duty for the selected rota period.
-            </CardDescription>
-            <div className="pt-4">
-              <Select value={selectedGenerationId || ""} onValueChange={setSelectedGenerationId}>
-                <SelectTrigger className="w-full sm:w-[280px]">
-                  <SelectValue placeholder="Select a rota period" />
-                </SelectTrigger>
-                <SelectContent>
-                  {sortedHistory.map(gen => (
-                    <SelectItem key={gen.id} value={gen.id}>
-                      {format(parseISO(gen.startDate), 'd MMM')} - {format(parseISO(gen.endDate), 'd MMM yyyy')}
-                    </SelectItem>
+    <div className="space-y-5">
+      <PageHeader
+        title="Support duty"
+        description="Pick who handles escalations each week, on top of their normal shift. Counts feed Rota insights."
+        actions={<>
+          <TeamPicker board={b} value={b.team.id} onChange={id => sel.set({ team: id, rota: null })} />
+          <RotaPicker rotas={b.rotas} value={activeId} onChange={id => sel.set({ rota: id })} />
+        </>}
+      />
+      {!r ? (
+        <div className="surface"><EmptyState icon={LifeBuoy} title="No rota yet" description="Support duty is planned per rota period." action={manage ? <Button asChild><Link href="/rota?generate=1">Generate a rota</Link></Button> : undefined} /></div>
+      ) : (
+        <div className="surface overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3">
+            <div className="flex items-center gap-2"><h2 className="section-title">{fmt.range(r.startDate, r.endDate)}</h2><RotaStatus rota={r} /></div>
+            {manage && (
+              <div className="flex items-center gap-2">
+                {dirty && <span className="text-[12.5px] text-muted-foreground">Unsaved changes</span>}
+                <Button variant="ghost" size="sm" disabled={!dirty || saving} onClick={() => { setAdhoc(r.adhoc ?? {}); setNotes(r.comments ?? {}); }}><RotateCcw /> Reset</Button>
+                <Button size="sm" disabled={!dirty || saving} onClick={save}>{saving ? <Loader2 className="animate-spin" /> : <Check />} Save</Button>
+              </div>
+            )}
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px]">
+              <thead className="border-b bg-muted/40">
+                <tr>
+                  <th className="table-head sticky left-0 bg-muted/40">Person</th>
+                  <th className="table-head">Shift</th>
+                  {r.weeks.map(w => (
+                    <th key={w.index} className="table-head text-center">
+                      Week {w.index + 1}
+                      <span className="block text-[11px] font-normal text-subtle">{fmt.day(w.start, "short")} – {fmt.day(w.end, "short")}</span>
+                    </th>
                   ))}
-                </SelectContent>
-              </Select>
-            </div>
+                  <th className="table-head min-w-[220px]">Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {r.members.map(m => (
+                  <tr key={m.id} className="table-row">
+                    <td className="table-cell sticky left-0 bg-background"><span className="flex items-center gap-2"><PersonAvatar name={m.name} size="xs" />{m.name}</span></td>
+                    <td className="table-cell"><ShiftChip compact shift={r.assignments[m.id] ? shiftById.get(r.assignments[m.id]!) : null} /></td>
+                    {r.weeks.map(w => {
+                      const on = !!adhoc[m.id]?.[String(w.index)];
+                      return (
+                        <td key={w.index} className="table-cell text-center">
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={on}
+                            aria-label={`${m.name}, week ${w.index + 1}`}
+                            disabled={!manage}
+                            onClick={() => toggle(m.id, w.index)}
+                            className={cn("inline-flex h-6 w-6 items-center justify-center rounded-md border transition-colors", on ? "border-primary bg-primary text-primary-foreground" : "bg-background enabled:hover:border-foreground/30", !manage && "cursor-default")}
+                          >
+                            {on && <Check className="h-3.5 w-3.5" />}
+                          </button>
+                        </td>
+                      );
+                    })}
+                    <td className="table-cell">
+                      {manage
+                        ? <Input value={notes[m.id] ?? ""} onChange={e => setNotes(n => ({ ...n, [m.id]: e.target.value }))} placeholder="Optional" className="h-7" />
+                        : <span className="text-muted-foreground">{notes[m.id] || "—"}</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t bg-muted/30">
+                <tr>
+                  <td className="table-cell font-medium" colSpan={2}>On duty</td>
+                  {r.weeks.map(w => <td key={w.index} className={cn("table-cell text-center tabular", weekCount(w.index) === 0 && "text-warning")}>{weekCount(w.index)}</td>)}
+                  <td />
+                </tr>
+              </tfoot>
+            </table>
           </div>
-          <div className="flex items-center gap-2">
-            <Button onClick={handleSaveChanges}>Save Changes</Button>
-            <Dialog open={isExportDialogOpen} onOpenChange={setExportDialogOpen}>
-              <DialogTrigger asChild>
-                <Button variant="outline" disabled={!selectedGeneration}><Download /> Export</Button>
-              </DialogTrigger>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Export Support Rota</DialogTitle>
-                  <DialogDescription>Choose the format to export your ad-hoc support rota.</DialogDescription>
-                </DialogHeader>
-                <div className="flex justify-center gap-4 py-4">
-                  <Button variant="outline" onClick={() => handleExport('csv')} className="flex-1">
-                    <FileText className="mr-2 h-4 w-4" />
-                    Export as CSV
-                  </Button>
-                  <Button variant="outline" onClick={() => handleExport('png')} className="flex-1">
-                    <ImageIcon className="mr-2 h-4 w-4" />
-                    Export as Image
-                  </Button>
-                </div>
-                <div className="absolute -left-[9999px] top-0">
-                  <SupportRotaExportImage
-                    ref={exportImageRef}
-                    activeGeneration={selectedGeneration}
-                    teamMembersInRota={teamMembersInRota}
-                    weeks={weeks}
-                    adhocStatus={adhocStatus}
-                    adhocNotes={adhocNotes}
-                  />
-                </div>
-              </DialogContent>
-            </Dialog>
-          </div>
-        </CardHeader>
-        <CardContent className="pt-6">
-          <div className="space-y-6">
-            <div className="overflow-x-auto rounded-lg border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="sticky left-0 bg-card z-10">Team Member</TableHead>
-                    {weeks.map((week, index) => (
-                      <TableHead key={index} className="text-center">
-                        <div>On Ad-hoc</div>
-                        <div className="font-normal text-muted-foreground whitespace-nowrap">{format(week.start, 'd MMM')} - {format(week.end, 'd MMM')}</div>
-                      </TableHead>
-                    ))}
-                    <TableHead>Adhoc Queries / Notes</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {teamMembersInRota.map(member => {
-                    const shiftId = selectedGeneration.assignments[member.id];
-                    const shift = shiftId ? shiftMap.get(shiftId) : null;
-                    return (
-                      <TableRow key={member.id}>
-                        <TableCell className="font-medium sticky left-0 bg-card z-10 whitespace-nowrap">
-                          <div>{member.name}</div>
-                          {shift ? (
-                            <Badge
-                              variant="secondary"
-                              className="font-normal mt-1"
-                              style={{
-                                backgroundColor: shift.color,
-                                color: 'hsl(var(--card-foreground))'
-                              }}
-                            >
-                              {shift.name}
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="font-normal mt-1">Off</Badge>
-                          )}
-                        </TableCell>
-
-                        {weeks.map((_, index) => (
-                          <TableCell key={index} className="text-center">
-                            <Checkbox
-                              checked={!!adhocStatus[member.id]?.[index]}
-                              onCheckedChange={() => handleAdhocChange(member.id, index)}
-                            />
-                          </TableCell>
-                        ))}
-
-                        <TableCell>
-                          <Textarea
-                            placeholder="Log any adhoc queries here..."
-                            className="text-xs"
-                            rows={1}
-                            value={adhocNotes[member.id] || ""}
-                            onChange={(e) => handleNoteChange(member.id, e.target.value)}
-                          />
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                  {teamMembersInRota.length === 0 && (
-                    <TableRow>
-                      <TableCell colSpan={weeks.length + 2} className="text-center text-muted-foreground h-24">
-                        No team members were part of this rota generation.
-                      </TableCell>
-                    </TableRow>
-                  )}
-                </TableBody>
-              </Table>
-            </div>
-          </div>
-        </CardContent>
-      </Card>
-    </motion.div>
+        </div>
+      )}
+    </div>
   );
+}
+
+export default function SupportPage() {
+  return <React.Suspense fallback={<PageSkeleton />}><SupportScreen /></React.Suspense>;
 }

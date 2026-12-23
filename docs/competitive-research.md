@@ -1,5 +1,7 @@
 # Competitive research (October 2026)
 
+This is the first round, kept for its pricing notes. The current global comparison and plan are in [feature-plan.md](feature-plan.md).
+
 Sources are third-party listings and vendor comparisons; vendors rarely publish full rate cards, so treat prices as indicative.
 
 | Product | Market | Packaging | What the paid tiers add |

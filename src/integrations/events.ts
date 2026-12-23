@@ -1,6 +1,7 @@
 import { after } from "next/server";
 import type { Prisma } from "@prisma/client";
 import type { Db } from "@/lib/activity";
+import { log } from "@/lib/log";
 
 export const EVENT_TYPES = [
     "leave.requested",
@@ -78,7 +79,7 @@ export function scheduleDispatch() {
     try {
         after(async () => {
             const { dispatchPending } = await import("./dispatcher");
-            await dispatchPending().catch(err => console.error("[integrations] dispatch failed", err));
+            await dispatchPending().catch(e => log.error("integrations.dispatch_failed", e));
         });
     } catch {
         // Called outside a request scope (scripts, tests): the cron picks events up.

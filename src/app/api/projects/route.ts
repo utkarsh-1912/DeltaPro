@@ -4,7 +4,7 @@ import { createProject, listProjects } from "@/services/workspace";
 
 export const dynamic = "force-dynamic";
 
-export const GET = route(async () => listProjects());
+export const GET = route(async ({ user }) => listProjects(user));
 
 const schema = z.object({
     name: z.string().trim().min(1).max(100),
@@ -13,4 +13,4 @@ const schema = z.object({
     teamId: z.string().nullable().optional(),
 });
 
-export const POST = route(async ({ req, user }) => Response.json(await createProject(user, await parseBody(req, schema)), { status: 201 }));
+export const POST = route(async ({ req, user }) => createProject(user, await parseBody(req, schema)), { status: 201 });

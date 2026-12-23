@@ -72,13 +72,9 @@ export type OAuthSpec = {
     exchange(args: { code: string; redirectUri: string; config: Record<string, any> }): Promise<Record<string, any>>;
 };
 
-export type ConnectorCategory = "Messaging" | "Calendar" | "HR & payroll" | "Developer tools" | "Devices" | "Identity" | "Platform";
-
 export interface Connector {
     provider: string;
     name: string;
-    category: ConnectorCategory;
-    description: string;
     fields: FieldDef[];
     /** Event types this connector can act on; "*" for any. Empty for inbound-only connectors. */
     supportedEvents: EventType[] | "*";
@@ -89,8 +85,10 @@ export interface Connector {
     handle?(event: DomainEvent, ctx: ConnectorContext): Promise<DeliveryResult>;
     verify?(req: InboundRequest, ctx: ConnectorContext): Promise<boolean>;
     receive?(req: InboundRequest, ctx: ConnectorContext): Promise<InboundResult>;
-    /** Scheduled pull (HRIS directory sync). */
+    /** Scheduled pull from an HR directory. */
     pullSync?(ctx: ConnectorContext): Promise<{ commands: DomainCommand[]; note?: string }>;
+    /** Ends DeltaPro's access on the provider's side when the plugin is removed. False when that isn't possible from here. */
+    disconnect?(ctx: ConnectorContext): Promise<boolean>;
     /** Lightweight credential check for the "Test" button. Defaults to sending an integration.test event. */
     healthCheck?(ctx: ConnectorContext): Promise<DeliveryResult>;
 }

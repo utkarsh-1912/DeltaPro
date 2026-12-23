@@ -1,5 +1,5 @@
 generator client {
-  provider = "prisma-client-js"
+  provider   = "prisma-client-js"
   engineType = "library"
 }
 
@@ -43,69 +43,76 @@ model Session {
 }
 
 model User {
-  id            String    @id @default(cuid())
-  organizationId String?
-  name          String?
-  email         String?   @unique
-  emailVerified DateTime?
-  image         String?
-  passwordHash  String?
-  role          Role      @default(USER)
-  isActive      Boolean   @default(true)
-  accounts      Account[]
-  sessions      Session[]
-  projects      Project[]
-  workspaces    Workspace[]
-  pages         Page[]
-  assignedTasks Task[]          @relation("AssignedTasks")
-  reportedTasks Task[]          @relation("ReportedTasks")
-  profile       EmployeeProfile?
-  attendanceLogs AttendanceLog[]
-  leaveRequests  LeaveRequest[]  @relation("UserLeaves")
-  approvedLeaves LeaveRequest[]  @relation("ApprovedLeaves")
-  notifications  Notification[]
-  taskComments   TaskComment[]
-  managerId      String?
-  manager        User?           @relation("UserManager", fields: [managerId], references: [id])
-  subordinates   User[]          @relation("UserManager")
+  id                     String              @id @default(cuid())
+  organizationId         String?
+  organization           Organization?       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name                   String?
+  email                  String?             @unique
+  emailVerified          DateTime?
+  image                  String?
+  passwordHash           String?
+  role                   Role                @default(USER)
+  isActive               Boolean             @default(true)
+  erasedAt               DateTime? // personal data removed on request; statutory records stay
+  accounts               Account[]
+  sessions               Session[]
+  projects               Project[]
+  workspaces             Workspace[]
+  pages                  Page[]
+  assignedTasks          Task[]              @relation("AssignedTasks")
+  reportedTasks          Task[]              @relation("ReportedTasks")
+  profile                EmployeeProfile?
+  attendanceLogs         AttendanceLog[]
+  leaveRequests          LeaveRequest[]      @relation("UserLeaves")
+  approvedLeaves         LeaveRequest[]      @relation("ApprovedLeaves")
+  notifications          Notification[]
+  taskComments           TaskComment[]
+  managerId              String?
+  manager                User?               @relation("UserManager", fields: [managerId], references: [id])
+  subordinates           User[]              @relation("UserManager")
   attendanceRequests     AttendanceRequest[] @relation("UserAttendanceRequests")
   approvedAttendanceReqs AttendanceRequest[] @relation("ApprovedAttendanceRequests")
-  leaveBalances         LeaveBalance[]
-  rotaMemberships       TeamMember[]
-  auditLogs             AuditLog[]
-  integrationsCreated   Integration[]
-  documents             Document[]      @relation("DocumentOwner")
-  documentAcks          DocumentAck[]
-  checklists            Checklist[]     @relation("ChecklistSubject")
-  checklistTasks        ChecklistTask[] @relation("ChecklistAssignee")
-  expenseClaims         ExpenseClaim[]  @relation("ExpenseClaimant")
-  approvedExpenses      ExpenseClaim[]  @relation("ExpenseApprover")
-  assets                Asset[]
-  salaryStructure       SalaryStructure?
-  payslips              Payslip[]
-  goals                 Goal[]
-  reviewsReceived       Review[]        @relation("Reviewee")
-  reviewsGiven          Review[]        @relation("Reviewer")
-  feedbackGiven         Feedback[]      @relation("FeedbackFrom")
-  feedbackReceived      Feedback[]      @relation("FeedbackTo")
+  leaveBalances          LeaveBalance[]
+  rotaMemberships        TeamMember[]
+  auditLogs              AuditLog[]
+  integrationsCreated    Integration[]
+  documents              Document[]          @relation("DocumentOwner")
+  documentAcks           DocumentAck[]
+  checklists             Checklist[]         @relation("ChecklistSubject")
+  checklistTasks         ChecklistTask[]     @relation("ChecklistAssignee")
+  expenseClaims          ExpenseClaim[]      @relation("ExpenseClaimant")
+  approvedExpenses       ExpenseClaim[]      @relation("ExpenseApprover")
+  assets                 Asset[]
+  salaryStructure        SalaryStructure?
+  payslips               Payslip[]
+  goals                  Goal[]
+  reviewsReceived        Review[]            @relation("Reviewee")
+  reviewsGiven           Review[]            @relation("Reviewer")
+  feedbackGiven          Feedback[]          @relation("FeedbackFrom")
+  feedbackReceived       Feedback[]          @relation("FeedbackTo")
+  invoices               ContractorInvoice[] @relation("InvoiceContractor")
+  decidedInvoices        ContractorInvoice[] @relation("InvoiceApprover")
+  apiGrants              OAuthGrant[]
+  pendingActions         PendingAction[]
+  pushDevices            PushDevice[]
 
   @@index([organizationId])
 }
 
 model LeaveBalance {
-  id          String   @id @default(cuid())
-  organizationId String?
-  userId      String
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  type        String   // e.g., CASUAL, SICK, EARNED
-  total       Float    @default(0)
-  used        Float    @default(0)
-  available   Float    @default(0)
-  year        Int
-  updatedAt   DateTime @updatedAt
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type           String // a LeavePolicy code
+  total          Float        @default(0)
+  used           Float        @default(0)
+  available      Float        @default(0)
+  year           Int
+  updatedAt      DateTime     @updatedAt
 
   @@unique([userId, type, year])
-
   @@index([organizationId])
 }
 
@@ -117,75 +124,102 @@ model VerificationToken {
   @@unique([identifier, token])
 }
 
+/// Last run of each scheduled job. /api/health reports a problem when one is overdue or failing.
+model JobRun {
+  name       String    @id
+  startedAt  DateTime
+  finishedAt DateTime?
+  lastOkAt   DateTime?
+  error      String?
+}
+
+/// Attempt counters for sign-in, sign-up and password reset. Keys are keyed hashes, never raw emails or IPs.
+model RateLimit {
+  key     String   @id
+  count   Int
+  resetAt DateTime
+
+  @@index([resetAt])
+}
 
 model Team {
-  id      String       @id @default(cuid())
-  organizationId String?
-  name    String
-  pmId    String?
-  members TeamMember[]
-  shifts  Shift[]
-  rotas   RotaGeneration[]
-  projects Project[]
+  id             String           @id @default(cuid())
+  organizationId String           @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name           String
+  pmId           String?
+  timezone       String? // empty = the organization's
+  workDays       Int[]            @default([1, 2, 3, 4, 5]) // 0 = Sunday; days a shift is worked
+  coverDays      Int[]            @default([6]) // days off that one person covers in turn
+  limits         Json? // hours and rest limits that differ from the defaults in scheduling/guard.ts
+  members        TeamMember[]
+  shifts         Shift[]
+  rotas          RotaGeneration[]
+  projects       Project[]
 
   @@index([organizationId])
 }
 
 model TeamMember {
-  id           String  @id @default(cuid())
-  organizationId String?
-  name         String
-  email        String
-  teamId       String?
-  team         Team?   @relation(fields: [teamId], references: [id])
-  fixedShiftId String?
-  lastShiftId  String?
-  userId       String?
-  user         User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
-  leaves       Leave[]
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name           String
+  email          String
+  teamId         String?
+  team           Team?        @relation(fields: [teamId], references: [id])
+  fixedShiftId   String?
+  userId         String?
+  user           User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  leaves         Leave[]
 
   @@index([teamId])
   @@index([userId])
-
   @@index([organizationId])
 }
 
 model Shift {
-  id        String   @id @default(cuid())
-  organizationId String?
-  name      String
-  startTime String
-  endTime   String
-  color     String
-  sequence  Int
-  isExtreme Boolean
-  minTeam   Int
-  maxTeam   Int
-  teamId    String
-  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name           String
+  startTime      String
+  endTime        String
+  color          String
+  sequence       Int
+  isExtreme      Boolean
+  minTeam        Int
+  maxTeam        Int
+  teamId         String
+  team           Team         @relation(fields: [teamId], references: [id], onDelete: Cascade)
 
   @@index([organizationId])
 }
 
 model Leave {
-  id        String     @id @default(cuid())
-  organizationId String?
-  memberId  String
-  member    TeamMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
-  startDate String
-  endDate   String
-  type      String
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  memberId       String
+  member         TeamMember   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  startDate      String
+  endDate        String
+  type           String
 
   @@index([organizationId])
 }
 
 model RotaGeneration {
-  id                      String            @id @default(cuid())
-  organizationId String?
+  id                      String             @id @default(cuid())
+  organizationId          String             @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization            Organization       @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   startDate               String
   endDate                 String
   teamId                  String
-  team                    Team              @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  team                    Team               @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  /// The team's pattern when this rota was made, so changing the team never rewrites the past.
+  workDays                Int[]              @default([1, 2, 3, 4, 5])
+  coverDays               Int[]              @default([6])
   assignments             Json
   teamMembersAtGeneration Json?
   manualOverrides         Json?
@@ -193,94 +227,202 @@ model RotaGeneration {
   manualWeekendSwaps      Json?
   comments                Json?
   adhoc                   Json?
+  /// Goes up on every change. An edit made against an older version is refused.
+  version                 Int                @default(1)
+  /// Coverage problems the engine found when it built this rota (understaffed shifts and similar).
+  warnings                Json?
+  status                  RotaStatus         @default(PUBLISHED)
+  publishedAt             DateTime?
+  createdById             String?
+  createdAt               DateTime           @default(now())
+  updatedAt               DateTime           @default(now()) @updatedAt
   weekendRotas            WeekendRota[]
+  swapRequests            ShiftSwapRequest[]
+  covers                  ShiftCover[]
 
   @@index([organizationId])
+  @@index([teamId, startDate])
+}
+
+enum RotaStatus {
+  DRAFT
+  PUBLISHED
 }
 
 model WeekendRota {
-  id           String         @id @default(cuid())
-  organizationId String?
-  date         String
-  memberId     String
-  generationId String
-  generation   RotaGeneration @relation(fields: [generationId], references: [id], onDelete: Cascade)
+  id             String         @id @default(cuid())
+  organizationId String         @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  date           String
+  memberId       String
+  generationId   String
+  generation     RotaGeneration @relation(fields: [generationId], references: [id], onDelete: Cascade)
 
+  @@index([organizationId])
+  @@index([generationId])
+}
+
+enum SwapKind {
+  SHIFT
+  WEEKEND
+}
+
+enum SwapStatus {
+  PENDING_PEER
+  PENDING_MANAGER
+  APPROVED
+  DECLINED
+  REJECTED
+  CANCELLED
+}
+
+enum CoverStatus {
+  OPEN
+  FILLED
+  CANCELLED
+}
+
+enum OfferStatus {
+  OFFERED
+  ACCEPTED
+  DECLINED
+  CLOSED
+}
+
+/// Someone on a published rota can't work some days and needs a stand-in.
+model ShiftCover {
+  id             String         @id @default(cuid())
+  organizationId String         @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  generationId   String
+  generation     RotaGeneration @relation(fields: [generationId], references: [id], onDelete: Cascade)
+  memberId       String
+  startDate      String
+  endDate        String
+  reason         String?
+  status         CoverStatus    @default(OPEN)
+  coveredById    String?
+  createdById    String
+  createdAt      DateTime       @default(now())
+  filledAt       DateTime?
+  offers         CoverOffer[]
+
+  @@index([organizationId, status])
+  @@index([generationId])
+}
+
+/// One person asked to cover. The first to accept fills it and the rest close.
+model CoverOffer {
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  coverId        String
+  cover          ShiftCover   @relation(fields: [coverId], references: [id], onDelete: Cascade)
+  memberId       String
+  status         OfferStatus  @default(OFFERED)
+  createdAt      DateTime     @default(now())
+  respondedAt    DateTime?
+
+  @@unique([coverId, memberId])
   @@index([organizationId])
 }
 
+/// An employee asks a colleague to swap; the colleague accepts, then the team's manager approves.
+model ShiftSwapRequest {
+  id                String         @id @default(cuid())
+  organizationId    String         @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization      Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  generationId      String
+  generation        RotaGeneration @relation(fields: [generationId], references: [id], onDelete: Cascade)
+  kind              SwapKind       @default(SHIFT)
+  requesterMemberId String
+  targetMemberId    String
+  reason            String?
+  status            SwapStatus     @default(PENDING_PEER)
+  requestedById     String
+  decidedById       String?
+  decidedAt         DateTime?
+  decisionNote      String?
+  createdAt         DateTime       @default(now())
+
+  @@index([organizationId])
+  @@index([generationId, status])
+}
+
 model AttendanceLog {
-  id             String   @id @default(cuid())
-  organizationId String?
-  userId         String
-  loginTime      DateTime @default(now())
-  logoutTime     DateTime?
-  loginLocation  String?
-  logoutLocation String?
-  latitude       Float?
-  longitude      Float?
-  accuracy       Float?
-  logoutLatitude  Float?
-  logoutLongitude Float?
-  distanceMeters Float?    // distance from office at clock-in (null for WFH)
-  status         String   @default("LOGGED_IN") // LOGGED_IN, LOGGED_OUT, AUTO_LOGOUT
+  id               String       @id @default(cuid())
+  organizationId   String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId           String
+  loginTime        DateTime     @default(now())
+  logoutTime       DateTime?
+  loginLocation    String?
+  logoutLocation   String?
+  latitude         Float?
+  longitude        Float?
+  accuracy         Float?
+  logoutLatitude   Float?
+  logoutLongitude  Float?
+  distanceMeters   Float? // distance from office at clock-in (null for WFH)
+  status           String       @default("LOGGED_IN") // LOGGED_IN, LOGGED_OUT, AUTO_LOGOUT
   autoLogoutReason String? // OUT_OF_RANGE, MAX_HOURS
-  source         String   @default("WEB") // WEB, DEVICE, REGULARIZATION
-  isWfh          Boolean  @default(false)
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  source           String       @default("WEB") // WEB, DEVICE, REGULARIZATION
+  isWfh            Boolean      @default(false)
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, loginTime])
   @@index([status])
-
   @@index([organizationId])
 }
 
 model AttendanceRequest {
-  id          String   @id @default(cuid())
-  organizationId String?
-  userId      String
-  user        User     @relation("UserAttendanceRequests", fields: [userId], references: [id])
-  type        String   // CLOCK_IN, CLOCK_OUT, FULL_DAY
-  date        DateTime
-  reason      String
-  status      String   @default("PENDING") // PENDING, APPROVED, REJECTED
-  approverId  String?
-  approver    User?    @relation("ApprovedAttendanceRequests", fields: [approverId], references: [id])
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId         String
+  user           User         @relation("UserAttendanceRequests", fields: [userId], references: [id])
+  type           String // CLOCK_IN, CLOCK_OUT, FULL_DAY
+  date           DateTime
+  reason         String
+  status         String       @default("PENDING") // PENDING, APPROVED, REJECTED
+  approverId     String?
+  approver       User?        @relation("ApprovedAttendanceRequests", fields: [approverId], references: [id])
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   @@index([userId, status])
-
   @@index([organizationId])
 }
 
 model AttendanceSettings {
-  id                String  @id @default(cuid())
-  organizationId String? @unique
-  geofencingEnabled Boolean @default(true)
-  officeLat         Float   @default(19.0760) // Default Mumbai
-  officeLng         Float   @default(72.8777)
-  allowedRadius     Int     @default(500)     // meters
-  wfhAllowed        Boolean @default(true)
-  maxAccuracyMeters Int     @default(200)     // reject office clock-ins with worse GPS accuracy
-  autoLogoutHours   Int     @default(12)      // close sessions left open longer than this
-  autoLogoutOutOfRange Boolean @default(true) // clock out office sessions that leave the geofence
-  updatedAt         DateTime @updatedAt
+  id                   String       @id @default(cuid())
+  organizationId       String       @unique @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization         Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  geofencingEnabled    Boolean      @default(false)
+  officeLat            Float?
+  officeLng            Float?
+  allowedRadius        Int          @default(500) // meters
+  wfhAllowed           Boolean      @default(true)
+  maxAccuracyMeters    Int          @default(200) // reject office clock-ins with worse GPS accuracy
+  autoLogoutHours      Int          @default(12) // close sessions left open longer than this
+  autoLogoutOutOfRange Boolean      @default(true) // clock out office sessions that leave the geofence
+  updatedAt            DateTime     @updatedAt
 }
 
 model Project {
-  id          String   @id @default(cuid())
-  organizationId String?
-  name        String
-  key         String
-  description String?
-  ownerId     String
-  owner       User     @relation(fields: [ownerId], references: [id])
-  teamId      String?
-  team        Team?    @relation(fields: [teamId], references: [id])
-  tasks       Task[]
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name           String
+  key            String
+  description    String?
+  ownerId        String
+  owner          User         @relation(fields: [ownerId], references: [id])
+  teamId         String?
+  team           Team?        @relation(fields: [teamId], references: [id])
+  tasks          Task[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   @@unique([organizationId, key])
   @@index([organizationId])
@@ -308,94 +450,104 @@ enum TaskType {
 }
 
 model Task {
-  id          String        @id @default(cuid())
-  organizationId String?
-  key         String
-  title       String
-  description String?
-  status      TaskStatus    @default(TODO)
-  priority    TaskPriority  @default(MEDIUM)
-  type        TaskType      @default(TASK)
-  reporterId  String
-  reporter    User          @relation("ReportedTasks", fields: [reporterId], references: [id])
-  assigneeId  String?
-  assignee    User?         @relation("AssignedTasks", fields: [assigneeId], references: [id])
-  projectId   String
+  id             String        @id @default(cuid())
+  organizationId String        @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  key            String
+  title          String
+  description    String?
+  status         TaskStatus    @default(TODO)
+  priority       TaskPriority  @default(MEDIUM)
+  type           TaskType      @default(TASK)
+  reporterId     String
+  reporter       User          @relation("ReportedTasks", fields: [reporterId], references: [id])
+  assigneeId     String?
+  assignee       User?         @relation("AssignedTasks", fields: [assigneeId], references: [id])
+  projectId      String
   project        Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
   taskComments   TaskComment[]
+  dueDate        DateTime?     @db.Date
   createdAt      DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
+  updatedAt      DateTime      @updatedAt
 
   @@unique([organizationId, key])
   @@index([projectId, status])
   @@index([assigneeId])
-
   @@index([organizationId])
 }
 
 model TaskComment {
-  id        String   @id @default(cuid())
-  organizationId String?
-  content   String   @db.Text
-  taskId    String
-  task      Task     @relation(fields: [taskId], references: [id], onDelete: Cascade)
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  content        String       @db.Text
+  taskId         String
+  task           Task         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   @@index([organizationId])
 }
 
 model Workspace {
-  id          String   @id @default(cuid())
-  organizationId String?
-  name        String
-  description String?
-  ownerId     String
-  owner       User     @relation(fields: [ownerId], references: [id])
-  pages       Page[]
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name           String
+  description    String?
+  ownerId        String
+  owner          User         @relation(fields: [ownerId], references: [id])
+  pages          Page[]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   @@index([organizationId])
 }
 
 model Page {
-  id          String    @id @default(cuid())
-  organizationId String?
-  title       String
-  content     String?   @db.Text
-  parentId    String?
-  parent      Page?     @relation("PageHierarchy", fields: [parentId], references: [id])
-  children    Page[]    @relation("PageHierarchy")
-  workspaceId String
-  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  authorId    String
-  author      User      @relation(fields: [authorId], references: [id])
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  title          String
+  content        String?      @db.Text
+  parentId       String?
+  parent         Page?        @relation("PageHierarchy", fields: [parentId], references: [id])
+  children       Page[]       @relation("PageHierarchy")
+  workspaceId    String
+  workspace      Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  authorId       String
+  author         User         @relation(fields: [authorId], references: [id])
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   @@index([organizationId])
 }
 
 model EmployeeProfile {
-  id              String   @id @default(cuid())
-  organizationId String?
-  userId          String   @unique
-  user            User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  employeeId      String
-  department      String?
-  designation     String?
-  phoneNumber     String?
+  id               String       @id @default(cuid())
+  organizationId   String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId           String       @unique
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  employeeId       String
+  workerType       WorkerType   @default(EMPLOYEE)
+  locationId       String?
+  location         Location?    @relation(fields: [locationId], references: [id], onDelete: SetNull)
+  timezone         String? // overrides the location for remote workers
+  department       String?
+  designation      String?
+  phoneNumber      String?
   emergencyContact String?
-  dateOfJoining   DateTime @default(now())
-  status          String   @default("ACTIVE")
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  dateOfJoining    DateTime     @default(now())
+  status           String       @default("ACTIVE")
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
 
   @@unique([organizationId, employeeId])
   @@index([organizationId])
+  @@index([locationId])
 }
 
 enum LeaveStatus {
@@ -406,96 +558,98 @@ enum LeaveStatus {
 }
 
 model LeaveRequest {
-  id          String      @id @default(cuid())
-  organizationId String?
-  userId      String
-  user        User        @relation("UserLeaves", fields: [userId], references: [id])
-  type        String      // e.g., CASUAL, SICK, EARNED
-  startDate   DateTime
-  endDate     DateTime
-  isHalfDay   Boolean     @default(false)
-  duration    Float       @default(1.0)
-  status      LeaveStatus @default(PENDING)
-  reason      String?
-  isPaid      Boolean     @default(true)
-  approverId  String?
-  approver    User?       @relation("ApprovedLeaves", fields: [approverId], references: [id])
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId         String
+  user           User         @relation("UserLeaves", fields: [userId], references: [id])
+  type           String // a LeavePolicy code
+  startDate      DateTime
+  endDate        DateTime
+  isHalfDay      Boolean      @default(false)
+  duration       Float        @default(1.0)
+  status         LeaveStatus  @default(PENDING)
+  reason         String?
+  isPaid         Boolean      @default(true)
+  approverId     String?
+  approver       User?        @relation("ApprovedLeaves", fields: [approverId], references: [id])
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   @@index([userId, status])
   @@index([startDate])
-
   @@index([organizationId])
 }
 
 model Notification {
-  id          String   @id @default(cuid())
-  organizationId String?
-  userId      String
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  title       String
-  description String
-  type        String   @default("info") // success, alert, task, info
-  read        Boolean  @default(false)
-  createdAt   DateTime @default(now())
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title          String
+  description    String
+  type           String       @default("info") // success, alert, task, info
+  read           Boolean      @default(false)
+  createdAt      DateTime     @default(now())
 
   @@index([userId, read])
-
   @@index([organizationId])
 }
 
 model AuditLog {
-  id         String   @id @default(cuid())
-  organizationId String?
-  actorId    String?
-  actor      User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
-  action     String   // e.g. leave.approved, user.role_changed, integration.updated
-  entityType String
-  entityId   String
-  data       Json?
-  createdAt  DateTime @default(now())
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  actorId        String?
+  actor          User?        @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  action         String // e.g. leave.approved, user.role_changed, integration.updated
+  entityType     String
+  entityId       String
+  data           Json?
+  createdAt      DateTime     @default(now())
 
   @@index([entityType, entityId])
   @@index([createdAt])
-
   @@index([organizationId])
 }
 
 // ---------- Connectors ----------
 
 model Integration {
-  id          String   @id @default(cuid())
-  organizationId String?
-  provider    String   // slack, teams, email, google_calendar, outlook, jira, github, bamboohr, hris_webhook, webhook, scim, device
-  name        String
-  enabled     Boolean  @default(true)
-  config      Json     @default("{}")
-  credentials String?  @db.Text // AES-256-GCM encrypted JSON
-  events      String[] // subscribed event types; "*" = all
-  lastSyncAt  DateTime?
-  createdById String?
-  createdBy   User?    @relation(fields: [createdById], references: [id], onDelete: SetNull)
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
-  deliveries  Delivery[]
-  links       ExternalLink[]
+  id             String         @id @default(cuid())
+  organizationId String         @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  provider       String // slack, teams, email, google_calendar, outlook, jira, github, bamboohr, hris_webhook, webhook, scim, device
+  name           String
+  enabled        Boolean        @default(true)
+  config         Json           @default("{}")
+  credentials    String?        @db.Text // AES-256-GCM encrypted JSON
+  events         String[] // subscribed event types; "*" = all
+  lastSyncAt     DateTime?
+  createdById    String?
+  createdBy      User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  deliveries     Delivery[]
+  plugin         PluginInstall?
+  links          ExternalLink[]
 
   @@index([organizationId])
 }
 
 model OutboxEvent {
-  id         String     @id @default(cuid())
-  organizationId String?
-  type       String
-  version    Int        @default(1)
-  payload    Json
-  status     String     @default("PENDING") // PENDING, DISPATCHING, DISPATCHED
-  createdAt  DateTime   @default(now())
-  deliveries Delivery[]
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  type           String
+  version        Int          @default(1)
+  payload        Json
+  status         String       @default("PENDING") // PENDING, DISPATCHING, DISPATCHED
+  createdAt      DateTime     @default(now())
+  deliveries     Delivery[]
 
   @@index([status, createdAt])
-
   @@index([organizationId])
 }
 
@@ -521,7 +675,7 @@ model ExternalLink {
   id            String      @id @default(cuid())
   integrationId String
   integration   Integration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
-  localType     String      // LeaveRequest, Task, User, RotaAssignment
+  localType     String // LeaveRequest, Task, User, RotaAssignment
   localId       String
   externalId    String
   createdAt     DateTime    @default(now())
@@ -547,51 +701,113 @@ enum Plan {
 /// A customer company. Tenant-owned rows carry organizationId, which the Prisma
 /// extension in src/server/db/tenant.ts fills in and filters on automatically.
 model Organization {
-  id              String   @id @default(cuid())
+  id              String    @id @default(cuid())
   name            String
-  slug            String   @unique
-  domain          String?  @unique // email domain, e.g. acme.com
-  allowDomainJoin Boolean  @default(false) // people with @domain emails join this org on sign-up / SSO
-  plan            Plan     @default(STARTER)
-  seatLimit       Int?     // overrides the plan default when set
-  status          String   @default("ACTIVE") // ACTIVE, SUSPENDED
-  country         String   @default("IN")
-  currency        String   @default("INR")
-  timezone        String   @default("Asia/Kolkata")
-  ptState         String?  // professional tax state code, e.g. MH, KA
+  slug            String    @unique
+  domain          String?   @unique // email domain, e.g. acme.com
+  allowDomainJoin Boolean   @default(false) // people with @domain emails join this org on sign-up / SSO
+  plan            Plan      @default(STARTER)
+  seatLimit       Int? // overrides the plan default when set
+  status          String    @default("ACTIVE") // ACTIVE, SUSPENDED
+  country         String    @default("US") // ISO 3166-1 alpha-2, headquarters
+  currency        String    @default("USD") // reporting currency, ISO 4217
+  timezone        String    @default("UTC") // IANA name
+  locale          String    @default("en-US") // BCP 47, for dates and numbers
+  workDays        Int[]     @default([1, 2, 3, 4, 5]) // 0 = Sunday
+  weekStart       Int       @default(1)
+  weeklyHours     Float     @default(40)
   payrollSettings Json?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  regionSetAt     DateTime? // when an admin confirmed the country; null after single sign-on sign-up
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  users              User[]
+  leaveBalances      LeaveBalance[]
+  teams              Team[]
+  teamMembers        TeamMember[]
+  shifts             Shift[]
+  leaves             Leave[]
+  rotaGenerations    RotaGeneration[]
+  weekendRotas       WeekendRota[]
+  attendanceLogs     AttendanceLog[]
+  attendanceRequests AttendanceRequest[]
+  attendanceSettings AttendanceSettings?
+  locations          Location[]
+  leavePolicies      LeavePolicy[]
+  invoices           ContractorInvoice[]
+  apiGrants          OAuthGrant[]
+  apiClientRules     ApiClientRule[]
+  plugins            PluginInstall[]
+  pendingActions     PendingAction[]
+  projects           Project[]
+  tasks              Task[]
+  taskComments       TaskComment[]
+  workspaces         Workspace[]
+  pages              Page[]
+  employeeProfiles   EmployeeProfile[]
+  leaveRequests      LeaveRequest[]
+  notifications      Notification[]
+  auditLogs          AuditLog[]
+  integrations       Integration[]
+  outboxEvents       OutboxEvent[]
+  holidays           Holiday[]
+  documents          Document[]
+  documentAcks       DocumentAck[]
+  checklistTemplates ChecklistTemplate[]
+  checklists         Checklist[]
+  checklistTasks     ChecklistTask[]
+  expenseClaims      ExpenseClaim[]
+  assets             Asset[]
+  assetEvents        AssetEvent[]
+  salaryStructures   SalaryStructure[]
+  payrollRuns        PayrollRun[]
+  payslips           Payslip[]
+  reviewCycles       ReviewCycle[]
+  goals              Goal[]
+  keyResults         KeyResult[]
+  reviews            Review[]
+  feedbacks          Feedback[]
+  shiftSwapRequests  ShiftSwapRequest[]
+  shiftCovers        ShiftCover[]
+  coverOffers        CoverOffer[]
+  pushDevices        PushDevice[]
+  subscription       Subscription?
+  billingCheckouts   BillingCheckout[]
 }
 
 model Holiday {
-  id             String   @id @default(cuid())
-  organizationId String?
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   date           DateTime // UTC midnight
   name           String
-  optional       Boolean  @default(false) // restricted holiday: still a working day
-  createdAt      DateTime @default(now())
+  country        String       @default("") // "" = everyone, else ISO country
+  optional       Boolean      @default(false) // restricted holiday: still a working day
+  createdAt      DateTime     @default(now())
 
-  @@unique([organizationId, date])
+  @@unique([organizationId, date, country])
   @@index([organizationId])
 }
 
 // ---------- Documents and policies ----------
 
 model Document {
-  id             String   @id @default(cuid())
-  organizationId String?
-  userId         String?  // owner employee; null = company-wide document or policy
-  user           User?    @relation("DocumentOwner", fields: [userId], references: [id], onDelete: Cascade)
+  id             String        @id @default(cuid())
+  organizationId String        @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId         String? // owner employee; null = company-wide document or policy
+  user           User?         @relation("DocumentOwner", fields: [userId], references: [id], onDelete: Cascade)
   title          String
-  category       String   // POLICY, CONTRACT, ID_PROOF, CERTIFICATE, RECEIPT, OTHER
+  category       String // POLICY, CONTRACT, ID_PROOF, CERTIFICATE, RECEIPT, OTHER
   fileName       String
   mimeType       String
   size           Int
-  content        Bytes
-  requiresAck    Boolean  @default(false)
+  content        Bytes? // null when the file is in object storage
+  storageKey     String?       @unique
+  requiresAck    Boolean       @default(false)
+  expiresAt      DateTime?     @db.Date
   uploadedById   String?
-  createdAt      DateTime @default(now())
+  createdAt      DateTime      @default(now())
   acks           DocumentAck[]
 
   @@index([organizationId, userId])
@@ -599,13 +815,14 @@ model Document {
 }
 
 model DocumentAck {
-  id             String   @id @default(cuid())
-  organizationId String?
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   documentId     String
-  document       Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  document       Document     @relation(fields: [documentId], references: [id], onDelete: Cascade)
   userId         String
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  acknowledgedAt DateTime @default(now())
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  acknowledgedAt DateTime     @default(now())
 
   @@unique([documentId, userId])
   @@index([organizationId])
@@ -614,28 +831,30 @@ model DocumentAck {
 // ---------- Onboarding and offboarding ----------
 
 model ChecklistTemplate {
-  id             String   @id @default(cuid())
-  organizationId String?
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   name           String
-  kind           String   // ONBOARDING, OFFBOARDING
-  items          Json     // [{ title, owner: HR|MANAGER|EMPLOYEE|IT, dueOffsetDays }]
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  kind           String // ONBOARDING, OFFBOARDING
+  items          Json // [{ title, owner: HR|MANAGER|EMPLOYEE|IT, dueOffsetDays }]
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   @@index([organizationId])
 }
 
 model Checklist {
-  id             String    @id @default(cuid())
-  organizationId String?
+  id             String          @id @default(cuid())
+  organizationId String          @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   userId         String
-  user           User      @relation("ChecklistSubject", fields: [userId], references: [id], onDelete: Cascade)
-  kind           String    // ONBOARDING, OFFBOARDING
+  user           User            @relation("ChecklistSubject", fields: [userId], references: [id], onDelete: Cascade)
+  kind           String // ONBOARDING, OFFBOARDING
   templateId     String?
-  status         String    @default("OPEN") // OPEN, DONE
+  status         String          @default("OPEN") // OPEN, DONE
   startDate      DateTime
   createdById    String?
-  createdAt      DateTime  @default(now())
+  createdAt      DateTime        @default(now())
   completedAt    DateTime?
   tasks          ChecklistTask[]
 
@@ -644,19 +863,20 @@ model Checklist {
 }
 
 model ChecklistTask {
-  id             String    @id @default(cuid())
-  organizationId String?
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   checklistId    String
-  checklist      Checklist @relation(fields: [checklistId], references: [id], onDelete: Cascade)
+  checklist      Checklist    @relation(fields: [checklistId], references: [id], onDelete: Cascade)
   title          String
-  owner          String    // HR, MANAGER, EMPLOYEE, IT
+  owner          String // HR, MANAGER, EMPLOYEE, IT
   assigneeId     String?
-  assignee       User?     @relation("ChecklistAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  assignee       User?        @relation("ChecklistAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
   dueDate        DateTime?
-  done           Boolean   @default(false)
+  done           Boolean      @default(false)
   doneAt         DateTime?
   doneById       String?
-  sort           Int       @default(0)
+  sort           Int          @default(0)
 
   @@index([organizationId, assigneeId, done])
   @@index([checklistId])
@@ -665,47 +885,50 @@ model ChecklistTask {
 // ---------- Expenses and assets ----------
 
 model ExpenseClaim {
-  id             String    @id @default(cuid())
-  organizationId String?
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   userId         String
-  user           User      @relation("ExpenseClaimant", fields: [userId], references: [id], onDelete: Cascade)
+  user           User         @relation("ExpenseClaimant", fields: [userId], references: [id], onDelete: Cascade)
   title          String
-  category       String    // TRAVEL, MEALS, LODGING, SUPPLIES, INTERNET, OTHER
-  amount         Float
-  currency       String    @default("INR")
+  category       String // TRAVEL, MEALS, LODGING, SUPPLIES, INTERNET, OTHER
+  amount         Decimal      @db.Decimal(14, 2)
+  currency       String       @default("INR")
   spentOn        DateTime
   description    String?
-  receiptId      String?   // Document id
-  status         String    @default("SUBMITTED") // SUBMITTED, APPROVED, REJECTED, REIMBURSED, CANCELLED
+  receiptId      String? // Document id
+  status         String       @default("SUBMITTED") // SUBMITTED, APPROVED, REJECTED, REIMBURSED, CANCELLED
   approverId     String?
-  approver       User?     @relation("ExpenseApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  approver       User?        @relation("ExpenseApprover", fields: [approverId], references: [id], onDelete: SetNull)
   decidedAt      DateTime?
   decisionNote   String?
-  payslipId      String?   // set when paid through payroll
+  payslipId      String? // set when paid through payroll
   reimbursedAt   DateTime?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
 
   @@index([organizationId, status])
   @@index([userId])
 }
 
 model Asset {
-  id             String    @id @default(cuid())
-  organizationId String?
-  tag            String    // e.g. LAP-0042
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  tag            String // e.g. LAP-0042
   name           String
-  category       String    // LAPTOP, MONITOR, PHONE, ACCESS_CARD, FURNITURE, OTHER
+  category       String // LAPTOP, MONITOR, PHONE, ACCESS_CARD, FURNITURE, OTHER
   serialNumber   String?
   purchaseDate   DateTime?
-  cost           Float?
-  status         String    @default("AVAILABLE") // AVAILABLE, ASSIGNED, IN_REPAIR, RETIRED
+  cost           Decimal?     @db.Decimal(14, 2)
+  currency       String?
+  status         String       @default("AVAILABLE") // AVAILABLE, ASSIGNED, IN_REPAIR, RETIRED
   assignedToId   String?
-  assignedTo     User?     @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
+  assignedTo     User?        @relation(fields: [assignedToId], references: [id], onDelete: SetNull)
   assignedAt     DateTime?
   notes          String?
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
   events         AssetEvent[]
 
   @@unique([organizationId, tag])
@@ -714,15 +937,16 @@ model Asset {
 }
 
 model AssetEvent {
-  id             String   @id @default(cuid())
-  organizationId String?
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   assetId        String
-  asset          Asset    @relation(fields: [assetId], references: [id], onDelete: Cascade)
-  type           String   // CREATED, ASSIGNED, RETURNED, REPAIR, RETIRED
+  asset          Asset        @relation(fields: [assetId], references: [id], onDelete: Cascade)
+  type           String // CREATED, ASSIGNED, RETURNED, REPAIR, RETIRED
   userId         String?
   actorId        String?
   note           String?
-  at             DateTime @default(now())
+  at             DateTime     @default(now())
 
   @@index([assetId])
 }
@@ -730,63 +954,65 @@ model AssetEvent {
 // ---------- Payroll ----------
 
 model SalaryStructure {
-  id             String   @id @default(cuid())
-  organizationId String?
-  userId         String   @unique
-  user           User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  annualCtc      Float
-  basicPercent   Float    @default(50)  // of monthly gross
-  hraPercent     Float    @default(40)  // of basic (50 for metro cities)
-  pfEnabled      Boolean  @default(true)
-  pfCapped       Boolean  @default(true) // PF on wages capped at 15,000
-  esiEnabled     Boolean  @default(true) // applied only while gross <= 21,000
-  ptEnabled      Boolean  @default(true)
-  taxRegime      String   @default("NEW") // NEW, OLD
-  pan            String?
-  uan            String?
-  bankAccount    String?
-  ifsc           String?
-  effectiveFrom  DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId         String       @unique
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  country        String // which payroll pack calculates it
+  currency       String
+  annualAmount   Decimal      @db.Decimal(14, 2)
+  /// Settings of the country's payroll pack, validated by the pack.
+  settings       Json         @default("{}")
+  /// Tax and bank identifiers, each value encrypted on its own. Keys come from the pack.
+  identifiers    Json         @default("{}")
+  updatedAt      DateTime     @updatedAt
 
   @@index([organizationId])
 }
 
 model PayrollRun {
-  id             String    @id @default(cuid())
-  organizationId String?
-  month          String    // YYYY-MM
-  status         String    @default("DRAFT") // DRAFT, FINALIZED, PAID
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  country        String
+  currency       String
+  /// 1 unit of currency in the organization's reporting currency, fixed when the run is finalized.
+  fxRate         Decimal?     @db.Decimal(18, 8)
+  month          String // YYYY-MM
+  status         String       @default("DRAFT") // DRAFT, FINALIZED, PAID
   totals         Json?
   createdById    String?
-  processedAt    DateTime  @default(now())
+  processedAt    DateTime     @default(now())
   finalizedAt    DateTime?
   paidAt         DateTime?
   payslips       Payslip[]
 
-  @@unique([organizationId, month])
+  @@unique([organizationId, month, country, currency])
   @@index([organizationId])
 }
 
 model Payslip {
-  id                    String     @id @default(cuid())
-  organizationId        String?
+  id                    String       @id @default(cuid())
+  organizationId        String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization          Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   runId                 String
-  run                   PayrollRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  run                   PayrollRun   @relation(fields: [runId], references: [id], onDelete: Cascade)
   userId                String
-  user                  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user                  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  currency              String
   month                 String
   workingDays           Float
   paidDays              Float
-  lopDays               Float
-  earnings              Json       // [{ code, label, amount }]
+  unpaidDays            Float
+  earnings              Json // [{ code, label, amount }]
   deductions            Json
   employerContributions Json
-  gross                 Float
-  totalDeductions       Float
-  reimbursements        Float      @default(0)
-  net                   Float
-  published             Boolean    @default(false)
+  gross                 Decimal      @db.Decimal(14, 2)
+  totalDeductions       Decimal      @db.Decimal(14, 2)
+  reimbursements        Decimal      @default(0) @db.Decimal(14, 2)
+  net                   Decimal      @db.Decimal(14, 2)
+  published             Boolean      @default(false)
 
   @@unique([runId, userId])
   @@index([organizationId, userId])
@@ -795,18 +1021,19 @@ model Payslip {
 // ---------- Performance ----------
 
 model ReviewCycle {
-  id             String   @id @default(cuid())
-  organizationId String?
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   name           String
   startDate      DateTime
   endDate        DateTime
-  status         String   @default("DRAFT") // DRAFT, ACTIVE, CLOSED
-  includeSelf    Boolean  @default(true)
-  includeManager Boolean  @default(true)
-  includePeer    Boolean  @default(false)
-  questions      Json     // [{ id, text }]
+  status         String       @default("DRAFT") // DRAFT, ACTIVE, CLOSED
+  includeSelf    Boolean      @default(true)
+  includeManager Boolean      @default(true)
+  includePeer    Boolean      @default(false)
+  questions      Json // [{ id, text }]
   createdById    String?
-  createdAt      DateTime @default(now())
+  createdAt      DateTime     @default(now())
   reviews        Review[]
   goals          Goal[]
 
@@ -815,7 +1042,8 @@ model ReviewCycle {
 
 model Goal {
   id             String       @id @default(cuid())
-  organizationId String?
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   ownerId        String
   owner          User         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   cycleId        String?
@@ -826,7 +1054,7 @@ model Goal {
   title          String
   description    String?
   scope          String       @default("INDIVIDUAL") // INDIVIDUAL, TEAM, COMPANY
-  status         String       @default("ON_TRACK")   // ON_TRACK, AT_RISK, OFF_TRACK, COMPLETED
+  status         String       @default("ON_TRACK") // ON_TRACK, AT_RISK, OFF_TRACK, COMPLETED
   progress       Float        @default(0)
   dueDate        DateTime?
   createdAt      DateTime     @default(now())
@@ -837,33 +1065,35 @@ model Goal {
 }
 
 model KeyResult {
-  id             String   @id @default(cuid())
-  organizationId String?
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   goalId         String
-  goal           Goal     @relation(fields: [goalId], references: [id], onDelete: Cascade)
+  goal           Goal         @relation(fields: [goalId], references: [id], onDelete: Cascade)
   title          String
-  unit           String   @default("%")
-  startValue     Float    @default(0)
+  unit           String       @default("%")
+  startValue     Float        @default(0)
   targetValue    Float
-  currentValue   Float    @default(0)
-  updatedAt      DateTime @updatedAt
+  currentValue   Float        @default(0)
+  updatedAt      DateTime     @updatedAt
 
   @@index([goalId])
 }
 
 model Review {
-  id             String      @id @default(cuid())
-  organizationId String?
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   cycleId        String
-  cycle          ReviewCycle @relation(fields: [cycleId], references: [id], onDelete: Cascade)
+  cycle          ReviewCycle  @relation(fields: [cycleId], references: [id], onDelete: Cascade)
   revieweeId     String
-  reviewee       User        @relation("Reviewee", fields: [revieweeId], references: [id], onDelete: Cascade)
+  reviewee       User         @relation("Reviewee", fields: [revieweeId], references: [id], onDelete: Cascade)
   reviewerId     String
-  reviewer       User        @relation("Reviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
-  kind           String      // SELF, MANAGER, PEER
-  status         String      @default("PENDING") // PENDING, SUBMITTED
-  rating         Int?        // 1-5
-  answers        Json?       // { questionId: text }
+  reviewer       User         @relation("Reviewer", fields: [reviewerId], references: [id], onDelete: Cascade)
+  kind           String // SELF, MANAGER, PEER
+  status         String       @default("PENDING") // PENDING, SUBMITTED
+  rating         Int? // 1-5
+  answers        Json? // { questionId: text }
   summary        String?
   submittedAt    DateTime?
 
@@ -872,16 +1102,263 @@ model Review {
 }
 
 model Feedback {
-  id             String   @id @default(cuid())
-  organizationId String?
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
   fromId         String
-  from           User     @relation("FeedbackFrom", fields: [fromId], references: [id], onDelete: Cascade)
+  from           User         @relation("FeedbackFrom", fields: [fromId], references: [id], onDelete: Cascade)
   toId           String
-  to             User     @relation("FeedbackTo", fields: [toId], references: [id], onDelete: Cascade)
-  kind           String   @default("PRAISE") // PRAISE, CONSTRUCTIVE
+  to             User         @relation("FeedbackTo", fields: [toId], references: [id], onDelete: Cascade)
+  kind           String       @default("PRAISE") // PRAISE, CONSTRUCTIVE
   body           String
-  visibility     String   @default("PRIVATE") // PRIVATE (recipient + their manager), PUBLIC
-  createdAt      DateTime @default(now())
+  visibility     String       @default("PRIVATE") // PRIVATE (recipient + their manager), PUBLIC
+  createdAt      DateTime     @default(now())
 
   @@index([organizationId, toId])
+}
+
+enum WorkerType {
+  EMPLOYEE
+  CONTRACTOR
+  EOR // employed on our behalf by a partner in their country
+}
+
+/// A place people work from, with the legal entity that employs them there.
+model Location {
+  id             String            @id @default(cuid())
+  organizationId String            @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  name           String
+  legalEntity    String?
+  country        String // ISO 3166-1 alpha-2
+  timezone       String
+  currency       String
+  workDays       Int[]             @default([1, 2, 3, 4, 5])
+  officeLat      Float? // where office clock-ins are checked; empty = the organization's office
+  officeLng      Float?
+  allowedRadius  Int               @default(500) // meters
+  createdAt      DateTime          @default(now())
+  people         EmployeeProfile[]
+
+  @@unique([organizationId, name])
+}
+
+/// How much leave people get, for everyone (country "") or one country. The country's rule wins.
+model LeavePolicy {
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  country        String       @default("")
+  code           String // stored on balances and requests, never renamed
+  name           String
+  days           Float
+  paid           Boolean      @default(true)
+  carryOverDays  Float        @default(0)
+  active         Boolean      @default(true)
+
+  @@unique([organizationId, country, code])
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  PAID
+}
+
+model ContractorInvoice {
+  id             String        @id @default(cuid())
+  organizationId String        @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId         String
+  user           User          @relation("InvoiceContractor", fields: [userId], references: [id], onDelete: Restrict)
+  number         String
+  periodStart    DateTime
+  periodEnd      DateTime
+  currency       String
+  lines          Json // [{ description, quantity, rate }]
+  total          Decimal       @db.Decimal(14, 2)
+  note           String?
+  status         InvoiceStatus @default(DRAFT)
+  submittedAt    DateTime?
+  approverId     String?
+  approver       User?         @relation("InvoiceApprover", fields: [approverId], references: [id], onDelete: SetNull)
+  decidedAt      DateTime?
+  decisionNote   String?
+  paidAt         DateTime?
+  createdAt      DateTime      @default(now())
+
+  @@unique([organizationId, userId, number])
+  @@index([organizationId, status])
+}
+
+/// An outside AI assistant or app, identified by the https URL of its metadata document.
+model OAuthClient {
+  id        String   @id // the client_id URL
+  metadata  Json
+  fetchedAt DateTime @default(now())
+  expiresAt DateTime
+}
+
+/// One person's consent for one client. Revoking it kills every token under it.
+model OAuthGrant {
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId       String
+  clientName     String
+  scopes         String[]
+  resource       String
+  createdAt      DateTime     @default(now())
+  lastUsedAt     DateTime?
+  revokedAt      DateTime?
+  codes          OAuthCode[]
+  tokens         OAuthToken[]
+
+  @@index([organizationId, userId])
+}
+
+/// Single use, 60 seconds. Only the hash is stored.
+model OAuthCode {
+  hash        String     @id
+  grantId     String
+  grant       OAuthGrant @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  redirectUri String
+  challenge   String
+  scopes      String[]
+  expiresAt   DateTime
+  usedAt      DateTime?
+}
+
+enum OAuthTokenKind {
+  ACCESS
+  REFRESH
+}
+
+model OAuthToken {
+  hash      String         @id
+  grantId   String
+  grant     OAuthGrant     @relation(fields: [grantId], references: [id], onDelete: Cascade)
+  kind      OAuthTokenKind
+  scopes    String[]
+  /// Refresh tokens rotate within a family. Reusing an old one revokes the family.
+  familyId  String
+  expiresAt DateTime
+  usedAt    DateTime?
+  revokedAt DateTime?
+
+  @@index([grantId])
+  @@index([familyId])
+  @@index([expiresAt])
+}
+
+/// An organization's decision about a client: allowed (up to maxScopes) or blocked.
+model ApiClientRule {
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  clientId       String
+  allowed        Boolean
+  maxScopes      String[]
+  decidedById    String
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([organizationId, clientId])
+}
+
+enum PluginStatus {
+  ACTIVE
+  PAUSED
+  NEEDS_REVIEW // an update asks for more than was agreed to
+}
+
+/// A plugin at the exact version the admin agreed to. Declarative: no plugin code runs here.
+model PluginInstall {
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  key            String // manifest id
+  version        String
+  manifest       Json
+  digest         String
+  scopes         String[]
+  integrationId  String?      @unique
+  integration    Integration? @relation(fields: [integrationId], references: [id], onDelete: SetNull)
+  status         PluginStatus @default(ACTIVE)
+  installedById  String
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@unique([organizationId, key])
+}
+
+/// A change an outside assistant asked for. Nothing happens until the person confirms it in DeltaPro.
+model PendingAction {
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  clientId       String
+  clientName     String
+  kind           String
+  payload        Json
+  summary        Json // what the person is shown
+  expiresAt      DateTime
+  usedAt         DateTime?
+  result         String?
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, userId])
+}
+
+/// A browser or installed app that asked for push notifications.
+model PushDevice {
+  id             String       @id @default(cuid())
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  endpoint       String       @unique
+  p256dh         String
+  auth           String
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId, userId])
+}
+
+/// Files to remove from object storage. Written with the change that orphans them, so a failed delete is retried.
+model FileRemoval {
+  storageKey String   @id
+  createdAt  DateTime @default(now())
+}
+
+/// The paid subscription, copied from Paddle. Paddle is the source of truth.
+model Subscription {
+  id               String       @id // Paddle's id
+  organizationId   String       @unique @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  customerId       String
+  plan             Plan
+  status           String // trialing, active, past_due, paused, canceled
+  seats            Int
+  currentPeriodEnd DateTime?
+  endsAt           DateTime? // set when a cancellation is scheduled
+  checkedAt        DateTime
+  createdAt        DateTime     @default(now())
+}
+
+/// Checkouts DeltaPro started. Only these can link a payment to an organization.
+model BillingCheckout {
+  id             String       @id // Paddle transaction id
+  organizationId String       @default(dbgenerated("current_setting('app.org_id'::text, true)"))
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  plan           Plan
+  createdById    String?
+  createdAt      DateTime     @default(now())
+
+  @@index([organizationId])
 }

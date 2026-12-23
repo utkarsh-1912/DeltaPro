@@ -28,8 +28,6 @@ export async function postSigned(url: string, secret: string | undefined, event:
 export const webhookConnector: Connector = {
     provider: "webhook",
     name: "Outbound webhook",
-    category: "Platform",
-    description: "POST every subscribed event as signed JSON to your own endpoint (Zapier, n8n, internal services).",
     fields: [
         { key: "url", label: "Endpoint URL", type: "url", scope: "config", required: true, placeholder: "https://example.com/hooks/deltapro" },
         { key: "secret", label: "Signing secret", type: "secret", scope: "credentials", help: "Used for the X-DeltaPro-Signature header. Verify t and v1 on your side." },

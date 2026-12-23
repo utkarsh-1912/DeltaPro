@@ -11,6 +11,6 @@ export const GET = route(async ({ req, user }) => {
     const jar = await cookies();
     const nonce = jar.get("deltapro_oauth_nonce")?.value;
     jar.delete("deltapro_oauth_nonce");
-    const query = await completeOAuth(user, new URL(req.url).searchParams, nonce);
-    return Response.redirect(`${appBaseUrl()}/integrations?${query}`, 302);
+    const page = await completeOAuth(user, new URL(req.url).searchParams, nonce);
+    return Response.redirect(`${appBaseUrl()}${page}`, 302);
 }, { roles: [Role.ADMIN] });

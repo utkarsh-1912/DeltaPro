@@ -1,267 +1,156 @@
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import * as React from "react";
 import Link from "next/link";
-import { useSession } from "next-auth/react";
-import { Plus, Briefcase, Search, Loader2, ArrowUpRight, CheckCircle2, Activity, ListChecks, Layers } from "lucide-react";
+import { FolderKanban, Loader2, Pencil, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { useToast } from "@/hooks/use-toast";
-import { motion, AnimatePresence } from "framer-motion";
-import { cn } from "@/lib/utils";
-import { formatDistanceToNow } from "date-fns";
-import { PageHeader, StatGrid, Stat, Panel, EmptyState, StatusPill, FieldLabel, PersonAvatar } from "@/components/page";
-import { EASE } from "@/components/motion";
+import { EmptyState, FieldLabel, PageHeader, PageSkeleton, PageTabs, PersonAvatar, Stat, StatGrid, StatusPill } from "@/components/page";
+import { api, useApi } from "@/components/use-api";
+import { useRegion } from "@/components/region";
+import { FormError, LoadError, PersonSelect, Progress, messageOf, personName, useMe, usePeople, type Employee, type PersonLite } from "@/components/work/shared";
 
-type Filter = "all" | "In Progress" | "Not Started" | "Completed";
-const statusKey = (s?: string) => (s === "Completed" ? "DONE" : s === "In Progress" ? "IN_PROGRESS" : "PENDING");
+type ProjectStatus = "NOT_STARTED" | "IN_PROGRESS" | "COMPLETED";
+type Project = {
+  id: string; name: string; key: string; description: string | null; ownerId: string; owner: PersonLite; teamId: string | null;
+  team: { id: string; name: string; members: { id: string; name: string }[] } | null;
+  tasks: { TODO: number; IN_PROGRESS: number; REVIEW: number; DONE: number }; taskCount: number; progress: number; status: ProjectStatus; canEdit: boolean; updatedAt: string;
+};
+const STATUS_LABEL: Record<ProjectStatus, string> = { NOT_STARTED: "Not started", IN_PROGRESS: "In progress", COMPLETED: "All tasks done" };
+const NO_TEAM = "none";
+
+/** First letters of the name, until the person types a key of their own. */
+const suggestKey = (name: string) => {
+  const words = name.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
+  const key = words.length > 1 ? words.map(w => w[0]).join("") : words[0] ?? "";
+  return key.replace(/^[0-9]+/, "").slice(0, 4);
+};
+
+function ProjectDialog({ project, onClose, onSaved }: { project: Project | null; onClose: () => void; onSaved: () => void }) {
+  const me = useMe();
+  const teams = useApi<{ id: string; name: string }[]>(me.isManager ? "/api/projects/teams" : null);
+  const people = usePeople(!!project);
+  const start = { name: project?.name ?? "", key: project?.key ?? "", description: project?.description ?? "", teamId: project?.teamId ?? null, ownerId: project?.ownerId ?? me.id };
+  const [f, setF] = React.useState(start);
+  const [ownKey, setOwnKey] = React.useState(false);
+  const [saving, setSaving] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  // A team led by someone else stays selectable, so opening the form doesn't lose it.
+  const options = [...(teams.data ?? []), ...(project?.team && !teams.data?.some(t => t.id === project.team!.id) ? [project.team] : [])];
+
+  const owners: Employee[] = project ? (people.data ?? [project.owner]).filter((p: Employee) => p.isActive !== false || p.id === project.ownerId) : [];
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setError(null);
+    try {
+      if (project) {
+        const changes = {
+          ...(f.name.trim() !== project.name ? { name: f.name.trim() } : {}),
+          ...(f.description !== (project.description ?? "") ? { description: f.description || null } : {}),
+          ...(f.teamId !== project.teamId ? { teamId: f.teamId } : {}),
+          ...(f.ownerId !== project.ownerId ? { ownerId: f.ownerId } : {}),
+        };
+        if (Object.keys(changes).length) await api(`/api/projects/${project.id}`, { method: "PATCH", json: changes });
+      } else await api("/api/projects", { method: "POST", json: { name: f.name.trim(), key: f.key, description: f.description || null, teamId: f.teamId } });
+      onSaved();
+    } catch (err) { setError(messageOf(err)); setSaving(false); }
+  };
+
+  return (
+    <Dialog open onOpenChange={o => !o && !saving && onClose()}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
+        <form onSubmit={save} className="space-y-4">
+          <DialogHeader><DialogTitle>{project ? `Edit ${project.name}` : "New project"}</DialogTitle><DialogDescription>{project ? `The key ${project.key} can’t change, because every task number starts with it.` : "The key starts every task number, like MKT-12. It can’t be changed later."}</DialogDescription></DialogHeader>
+          <div className="space-y-1.5"><FieldLabel htmlFor="pj-name">Name</FieldLabel><Input id="pj-name" required maxLength={100} value={f.name} onChange={e => setF({ ...f, name: e.target.value, key: project || ownKey ? f.key : suggestKey(e.target.value) })} placeholder="Lisbon store opening" /></div>
+          {!project && <div className="space-y-1.5"><FieldLabel htmlFor="pj-key">Key</FieldLabel><Input id="pj-key" required minLength={2} maxLength={10} pattern="[A-Z][A-Z0-9]{1,9}" title="2 to 10 letters or digits, starting with a letter" className="font-mono" value={f.key} onChange={e => { setOwnKey(true); setF({ ...f, key: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "") }); }} placeholder="LSO" /></div>}
+          <div className="space-y-1.5"><FieldLabel htmlFor="pj-desc">Description (optional)</FieldLabel><Textarea id="pj-desc" rows={3} maxLength={2000} value={f.description} onChange={e => setF({ ...f, description: e.target.value })} /></div>
+          {project && <div className="space-y-1.5"><FieldLabel htmlFor="pj-owner">Owner</FieldLabel><PersonSelect id="pj-owner" value={f.ownerId} people={owners} onChange={id => id && setF({ ...f, ownerId: id })} /></div>}
+          {me.isManager && (
+            <div className="space-y-1.5"><FieldLabel htmlFor="pj-team">Team</FieldLabel>
+              <Select value={f.teamId ?? NO_TEAM} onValueChange={v => setF({ ...f, teamId: v === NO_TEAM ? null : v })}>
+                <SelectTrigger id="pj-team"><SelectValue /></SelectTrigger>
+                <SelectContent><SelectItem value={NO_TEAM}>No team</SelectItem>{options.map(t => <SelectItem key={t.id} value={t.id}>{t.name}</SelectItem>)}</SelectContent>
+              </Select>
+              <p className="text-[12px] text-muted-foreground">The team’s people are shown as the project’s members.</p>
+            </div>
+          )}
+          <FormError message={error} />
+          <DialogFooter><Button type="button" variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button><Button type="submit" disabled={saving || !f.name.trim() || f.key.length < 2}>{saving && <Loader2 className="animate-spin" />} {project ? "Save project" : "Create project"}</Button></DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ProjectCard({ p, onEdit }: { p: Project; onEdit: () => void }) {
+  const fmt = useRegion();
+  const members = p.team?.members ?? [];
+  return (
+    <li className="surface flex flex-col p-4">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0"><p className="font-mono text-[11.5px] text-muted-foreground">{p.key}</p><h2 className="truncate text-[15px] font-semibold"><Link href={`/tasks?project=${p.id}`} className="rounded outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring">{p.name}</Link></h2></div>
+        <div className="flex items-center gap-1"><StatusPill status={p.status} label={STATUS_LABEL[p.status]} />{p.canEdit && <Button variant="ghost" size="icon" className="h-7 w-7" aria-label={`Edit ${p.name}`} onClick={onEdit}><Pencil className="h-3.5 w-3.5" /></Button>}</div>
+      </div>
+      <p className="mt-2 line-clamp-2 flex-1 text-[13px] text-muted-foreground">{p.description || "No description."}</p>
+      <div className="mt-4 space-y-1.5">
+        <div className="flex justify-between text-[12.5px]"><span className="text-muted-foreground">{p.taskCount ? `${fmt.number(p.tasks.DONE)} of ${fmt.number(p.taskCount)} tasks done` : "No tasks yet"}</span>{p.taskCount > 0 && <span className="tabular font-medium">{p.progress}%</span>}</div>
+        <Progress value={p.progress} label={`${p.name} progress`} done={p.status === "COMPLETED"} />
+        {p.taskCount > 0 && p.status !== "COMPLETED" && <p className="text-[12px] text-muted-foreground">{p.tasks.TODO} to do, {p.tasks.IN_PROGRESS} in progress, {p.tasks.REVIEW} in review</p>}
+      </div>
+      <div className="mt-4 flex items-center justify-between gap-3 border-t pt-3 text-[12px] text-muted-foreground">
+        <span className="flex min-w-0 items-center gap-2"><PersonAvatar name={personName(p.owner)} image={p.owner.image} size="xs" /><span className="truncate">{personName(p.owner)}</span></span>
+        {p.team ? (
+          <span className="flex shrink-0 items-center gap-2" title={members.map(m => m.name).join(", ")}>
+            <span className="flex -space-x-1.5" aria-hidden>{members.slice(0, 4).map(m => <PersonAvatar key={m.id} name={m.name} size="xs" className="ring-2 ring-card" />)}</span>
+            {p.team.name}, {members.length} {members.length === 1 ? "person" : "people"}
+          </span>
+        ) : <span className="shrink-0">No team</span>}
+      </div>
+    </li>
+  );
+}
 
 export default function ProjectsPage() {
-    const { toast } = useToast();
-    const { data: session } = useSession();
-    const canCreate = !!session?.user;
+  const list = useApi<Project[]>("/api/projects");
+  const [q, setQ] = React.useState("");
+  const [tab, setTab] = React.useState<"all" | ProjectStatus>("all");
+  const [dialog, setDialog] = React.useState<Project | "new" | null>(null);
+  if (list.loading && !list.data) return <PageSkeleton />;
 
-    const [projects, setProjects] = useState<any[]>([]);
-    const [isLoading, setIsLoading] = useState(true);
-    const [searchTerm, setSearchTerm] = useState("");
-    const [filter, setFilter] = useState<Filter>("all");
+  const rows = list.data ?? [];
+  const count = (s: ProjectStatus) => rows.filter(p => p.status === s).length;
+  const total = rows.reduce((n, p) => n + p.taskCount, 0), done = rows.reduce((n, p) => n + p.tasks.DONE, 0);
+  const words = q.trim().toLowerCase();
+  const shown = rows.filter(p => (tab === "all" || p.status === tab) && (!words || `${p.name} ${p.key} ${p.description ?? ""}`.toLowerCase().includes(words)));
+  const create = <Button onClick={() => setDialog("new")}><Plus /> New project</Button>;
 
-    const [isCreateOpen, setIsCreateOpen] = useState(false);
-    const [isCreating, setIsCreating] = useState(false);
-    const [newProject, setNewProject] = useState({ name: "", key: "", description: "" });
-
-    const fetchProjects = async () => {
-        setIsLoading(true);
-        try {
-            const res = await fetch("/api/projects");
-            const data = await res.json();
-            setProjects(Array.isArray(data) ? data : []);
-        } catch (err) {
-            console.error(err);
-            toast({ title: "Error", description: "Failed to fetch projects.", variant: "destructive" });
-        } finally {
-            setIsLoading(false);
-        }
-    };
-
-    useEffect(() => {
-        fetchProjects();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
-
-    // Suggest a key from the name until the user edits the key themselves.
-    const [keyTouched, setKeyTouched] = useState(false);
-    const suggestKey = (name: string) =>
-        name.split(/\s+/).filter(Boolean).map(w => w[0]).join("").replace(/[^A-Za-z0-9]/g, "").slice(0, 4).toUpperCase()
-        || name.replace(/[^A-Za-z0-9]/g, "").slice(0, 3).toUpperCase();
-
-    const handleCreateProject = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!newProject.name || !newProject.key) {
-            toast({ title: "Name and key are required", variant: "destructive" });
-            return;
-        }
-        setIsCreating(true);
-        try {
-            const res = await fetch("/api/projects", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                    name: newProject.name,
-                    key: newProject.key.toUpperCase(),
-                    description: newProject.description
-                }),
-            });
-            if (res.ok) {
-                toast({ title: "Project created", description: newProject.name });
-                setIsCreateOpen(false);
-                setNewProject({ name: "", key: "", description: "" });
-                setKeyTouched(false);
-                fetchProjects();
-            } else {
-                const data = await res.json().catch(() => ({}));
-                toast({ title: "Could not create project", description: data.error || "Try a different key.", variant: "destructive" });
-            }
-        } catch (error) {
-            toast({ title: "Error", description: "An unexpected error occurred.", variant: "destructive" });
-        } finally {
-            setIsCreating(false);
-        }
-    };
-
-    const counts = useMemo(() => ({
-        all: projects.length,
-        "In Progress": projects.filter(p => p.metrics?.status === "In Progress").length,
-        "Not Started": projects.filter(p => !p.metrics?.status || p.metrics?.status === "Not Started").length,
-        Completed: projects.filter(p => p.metrics?.status === "Completed").length,
-    }), [projects]);
-    const totalTasks = projects.reduce((s, p) => s + (p.metrics?.taskCount || 0), 0);
-    const avgProgress = projects.length ? Math.round(projects.reduce((s, p) => s + (p.metrics?.progress || 0), 0) / projects.length) : 0;
-
-    const filteredProjects = projects.filter((p: any) => {
-        const q = searchTerm.toLowerCase();
-        const status = p.metrics?.status || "Not Started";
-        if (filter !== "all" && status !== filter) return false;
-        return !q || p.name?.toLowerCase().includes(q) || p.key?.toLowerCase().includes(q) || p.description?.toLowerCase().includes(q);
-    });
-
-    return (
-        <div className="space-y-8">
-            <PageHeader
-                eyebrow="Delivery · Projects"
-                title="Projects"
-                description="Every initiative, its progress and the people on it."
-                actions={canCreate && <Button onClick={() => setIsCreateOpen(true)}><Plus className="h-4 w-4" /> New project</Button>}
-            />
-
-            <StatGrid>
-                <Stat label="Projects" value={projects.length} icon={Briefcase} tone="signal" />
-                <Stat label="In progress" value={counts["In Progress"]} icon={Activity} hint={`${counts["Not Started"]} not started`} />
-                <Stat label="Completed" value={counts.Completed} icon={CheckCircle2} tone="ok" />
-                <Stat label="Average progress" value={`${avgProgress}%`} icon={ListChecks} hint={`${totalTasks} tasks in total`} progress={avgProgress} />
-            </StatGrid>
-
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex gap-1.5 overflow-x-auto">
-                    {(["all", "In Progress", "Not Started", "Completed"] as Filter[]).map(f => (
-                        <button
-                            key={f}
-                            onClick={() => setFilter(f)}
-                            className={cn(
-                                "shrink-0 rounded-full border px-3 py-1.5 text-sm transition-colors",
-                                filter === f ? "border-foreground bg-foreground text-background" : "text-muted-foreground hover:text-foreground"
-                            )}
-                        >
-                            {f === "all" ? "All" : f} <span className="ml-1 font-mono text-[11px] opacity-60">{counts[f]}</span>
-                        </button>
-                    ))}
-                </div>
-                <div className="relative w-full sm:w-72">
-                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input placeholder="Find a project…" value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)} className="pl-9" />
-                </div>
-            </div>
-
-            {isLoading ? (
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    {[0, 1, 2].map(i => <div key={i} className="h-64 animate-pulse rounded-2xl border bg-card" />)}
-                </div>
-            ) : filteredProjects.length === 0 ? (
-                <Panel>
-                    <EmptyState
-                        icon={Layers}
-                        title={projects.length === 0 ? "No projects yet" : "Nothing matches"}
-                        description={projects.length === 0 ? "Create a project to start tracking tasks against it." : "Try another search or filter."}
-                        action={projects.length === 0 && canCreate ? <Button onClick={() => setIsCreateOpen(true)}><Plus className="h-4 w-4" /> New project</Button> : undefined}
-                    />
-                </Panel>
-            ) : (
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    <AnimatePresence mode="popLayout">
-                        {filteredProjects.map((project: any, idx) => {
-                            const progress = project.metrics?.progress || 0;
-                            const members: any[] = project.team?.members ?? [];
-                            return (
-                                <motion.div
-                                    key={project.id}
-                                    layout
-                                    initial={{ opacity: 0, y: 16 }}
-                                    animate={{ opacity: 1, y: 0 }}
-                                    exit={{ opacity: 0, scale: 0.96 }}
-                                    transition={{ delay: Math.min(idx, 9) * 0.04, duration: 0.5, ease: EASE }}
-                                >
-                                    <Link
-                                        href={`/tasks?project=${project.id}`}
-                                        className="group relative flex h-full flex-col overflow-hidden rounded-2xl border bg-card outline-none transition-colors hover:border-signal/50 focus-visible:ring-2 focus-visible:ring-ring"
-                                    >
-                                        <div className="flex items-start justify-between p-6 pb-0">
-                                            <span className="rounded-md border px-2 py-1 font-mono text-xs font-medium tracking-wider">{project.key}</span>
-                                            <ArrowUpRight className="h-5 w-5 text-muted-foreground transition-all duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-foreground" />
-                                        </div>
-                                        <div className="flex-1 p-6">
-                                            <h3 className="line-clamp-1 text-xl font-semibold tracking-tight">{project.name}</h3>
-                                            <p className="mt-2 line-clamp-2 min-h-[40px] text-sm text-muted-foreground">{project.description || "No description."}</p>
-
-                                            <div className="mt-6 flex items-end justify-between">
-                                                <p className="text-4xl font-semibold tabular-nums tracking-tight">{progress}<span className="text-lg text-muted-foreground">%</span></p>
-                                                <p className="font-mono-label text-muted-foreground">{project.metrics?.taskCount || 0} tasks</p>
-                                            </div>
-                                            <div className="mt-3 h-1 overflow-hidden rounded-full bg-secondary">
-                                                <motion.div
-                                                    className={cn("h-full origin-left", project.metrics?.status === "Completed" ? "bg-emerald-500" : "bg-signal")}
-                                                    initial={{ scaleX: 0 }}
-                                                    whileInView={{ scaleX: progress / 100 }}
-                                                    viewport={{ once: true }}
-                                                    transition={{ duration: 1, ease: EASE }}
-                                                />
-                                            </div>
-                                        </div>
-                                        <div className="flex items-center justify-between border-t px-6 py-4">
-                                            <div className="flex -space-x-2">
-                                                {members.slice(0, 4).map((m: any) => <PersonAvatar key={m.id} name={m.name} image={m.image} size="sm" className="ring-2 ring-card" />)}
-                                                {members.length > 4 && (
-                                                    <div className="flex h-8 w-8 items-center justify-center rounded-full border bg-secondary font-mono text-[10px] ring-2 ring-card">+{members.length - 4}</div>
-                                                )}
-                                                {members.length === 0 && <span className="text-xs text-muted-foreground">No team</span>}
-                                            </div>
-                                            <div className="flex flex-col items-end gap-1">
-                                                <StatusPill status={statusKey(project.metrics?.status)} label={project.metrics?.status || "Not started"} />
-                                                {project.updatedAt && <span className="text-[11px] text-muted-foreground">updated {formatDistanceToNow(new Date(project.updatedAt), { addSuffix: true })}</span>}
-                                            </div>
-                                        </div>
-                                    </Link>
-                                </motion.div>
-                            );
-                        })}
-                    </AnimatePresence>
-                </div>
-            )}
-
-            <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-                <DialogContent className="sm:max-w-[460px]">
-                    <form onSubmit={handleCreateProject}>
-                        <DialogHeader>
-                            <p className="font-mono-label text-muted-foreground">New project</p>
-                            <DialogTitle className="text-2xl">Start a project</DialogTitle>
-                            <DialogDescription>The key prefixes every task, e.g. MKT-12. It must be unique.</DialogDescription>
-                        </DialogHeader>
-                        <div className="grid gap-4 py-6">
-                            <div className="space-y-2">
-                                <FieldLabel htmlFor="name">Name</FieldLabel>
-                                <Input
-                                    id="name"
-                                    placeholder="Marketing site relaunch"
-                                    value={newProject.name}
-                                    onChange={(e) => setNewProject(p => ({ ...p, name: e.target.value, key: keyTouched ? p.key : suggestKey(e.target.value) }))}
-                                    required
-                                />
-                            </div>
-                            <div className="space-y-2">
-                                <FieldLabel htmlFor="key">Key</FieldLabel>
-                                <Input
-                                    id="key"
-                                    placeholder="MKT"
-                                    className="font-mono uppercase"
-                                    maxLength={10}
-                                    value={newProject.key}
-                                    onChange={(e) => { setKeyTouched(true); setNewProject({ ...newProject, key: e.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase() }); }}
-                                    required
-                                />
-                            </div>
-                            <div className="space-y-2">
-                                <FieldLabel htmlFor="description">Description</FieldLabel>
-                                <Textarea id="description" placeholder="What does done look like?" value={newProject.description} onChange={(e) => setNewProject({ ...newProject, description: e.target.value })} />
-                            </div>
-                        </div>
-                        <DialogFooter>
-                            <Button type="button" variant="ghost" onClick={() => setIsCreateOpen(false)}>Cancel</Button>
-                            <Button type="submit" disabled={isCreating}>{isCreating && <Loader2 className="h-4 w-4 animate-spin" />} Create project</Button>
-                        </DialogFooter>
-                    </form>
-                </DialogContent>
-            </Dialog>
-        </div>
-    );
+  return (
+    <div className="space-y-5">
+      <PageHeader title="Projects" description="What each project has left to do, and who is on it." actions={!list.error && create} />
+      {list.error ? <LoadError error={list.error} what="projects" onRetry={list.reload} /> : rows.length === 0 ? (
+        <div className="surface"><EmptyState icon={FolderKanban} title="No projects yet" description="A project groups tasks and shows how many are done." action={create} /></div>
+      ) : (
+        <>
+          <StatGrid>
+            <Stat label="Projects" value={rows.length} hint={`${count("NOT_STARTED")} not started`} />
+            <Stat label="In progress" value={count("IN_PROGRESS")} />
+            <Stat label="All tasks done" value={count("COMPLETED")} />
+            <Stat label="Tasks done" value={total ? `${Math.floor((done / total) * 100)}%` : "0%"} hint={`${done} of ${total}`} progress={total ? (done / total) * 100 : 0} />
+          </StatGrid>
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <PageTabs className="overflow-x-auto" value={tab} onChange={setTab} tabs={[{ value: "all", label: "All", count: rows.length }, { value: "IN_PROGRESS", label: "In progress", count: count("IN_PROGRESS") }, { value: "NOT_STARTED", label: "Not started", count: count("NOT_STARTED") }, { value: "COMPLETED", label: "Done", count: count("COMPLETED") }]} />
+            <div className="relative w-full sm:w-64"><Search className="pointer-events-none absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" /><Input aria-label="Search projects" className="pl-8" placeholder="Search projects" value={q} onChange={e => setQ(e.target.value)} /></div>
+          </div>
+          {shown.length === 0 ? <div className="surface"><EmptyState icon={FolderKanban} title="No projects match" description="Try another word or tab." /></div>
+            : <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">{shown.map(p => <ProjectCard key={p.id} p={p} onEdit={() => setDialog(p)} />)}</ul>}
+        </>
+      )}
+      {dialog && <ProjectDialog project={dialog === "new" ? null : dialog} onClose={() => setDialog(null)} onSaved={() => { setDialog(null); list.reload(); }} />}
+    </div>
+  );
 }

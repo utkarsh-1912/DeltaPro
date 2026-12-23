@@ -1,23 +1,16 @@
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Compass } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { HalftoneField } from "@/components/motion";
 
 export default function NotFound() {
   return (
-    <div className="relative flex min-h-[80vh] items-center overflow-hidden">
-      <HalftoneField className="[--hx:85%] [--hy:50%]" />
-      <div className="container relative mx-auto px-5 sm:px-8">
-        <p className="font-mono-label text-muted-foreground">Error 404</p>
-        <h1 className="mt-4 text-[clamp(5rem,20vw,16rem)] font-semibold leading-[0.85] tracking-[-0.06em]">404</h1>
-        <p className="mt-6 max-w-md text-lg text-muted-foreground">
-          This page does not exist or has been moved. Head back and pick up where you left off.
-        </p>
-        <Button asChild size="lg" className="mt-8 rounded-full">
-          <Link href="/">
-            <ArrowLeft className="h-4 w-4" /> Return home
-          </Link>
-        </Button>
+    <div className="flex min-h-[70vh] items-center justify-center px-5">
+      <div className="max-w-sm text-center">
+        <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-lg border bg-muted/60"><Compass className="h-[18px] w-[18px] text-muted-foreground" /></div>
+        <p className="mt-4 text-[12px] font-medium text-muted-foreground">Error 404</p>
+        <h1 className="mt-1 page-title">This page doesn’t exist</h1>
+        <p className="mt-2 text-[13.5px] text-muted-foreground">The link may be old, or the page moved. Use search (Ctrl K) to find what you need.</p>
+        <Button asChild className="mt-5"><Link href="/dashboard"><ArrowLeft /> Back to home</Link></Button>
       </div>
     </div>
   );
