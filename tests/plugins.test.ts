@@ -87,7 +87,7 @@ test("installing, updating, pausing and removing", dbTest, async t => {
     await t.test("needs an admin, and the version that was shown", async () => {
         await assert.rejects(inOrg(() => S.installPlugin(ann, org, "webhooks", { digest: DIGESTS.get("webhooks")!, ...input })), status(403));
         await assert.rejects(inOrg(() => S.installPlugin(admin, org, "webhooks", { digest: "0".repeat(64), ...input })), status(409));
-        await assert.rejects(inOrg(() => M.createIntegration(admin, org, { provider: "webhook", name: "Side door", ...input })), status(409));
+        await assert.rejects(inOrg(() => M.createIntegration(admin, { provider: "webhook", name: "Side door", ...input })), status(409));
     });
 
     await t.test("installs once, records what was agreed, and never returns secrets", async () => {
@@ -106,7 +106,7 @@ test("installing, updating, pausing and removing", dbTest, async t => {
     await t.test("pausing stops it, and a connection can't be switched on around that", async () => {
         const paused = await inOrg(() => S.changePlugin(admin, org, "webhooks", { action: "pause" }));
         assert.equal(paused.connections[0].enabled, false);
-        await assert.rejects(inOrg(() => M.updateIntegration(admin, org, paused.connections[0].id, { enabled: true })), status(409));
+        await assert.rejects(inOrg(() => M.updateIntegration(admin, paused.connections[0].id, { enabled: true })), status(409));
         await assert.rejects(inOrg(() => S.changePlugin(admin, org, "webhooks", { action: "pause" })), status(409));
         assert.equal((await inOrg(() => S.changePlugin(admin, org, "webhooks", { action: "resume" }))).connections[0].enabled, true);
     });
@@ -132,7 +132,7 @@ test("installing, updating, pausing and removing", dbTest, async t => {
     });
 
     await t.test("removing deletes the settings and secrets, and says so", async () => {
-        await inOrg(() => M.createIntegration(admin, org, { provider: "webhook", name: "Second", ...input }));
+        await inOrg(() => M.createIntegration(admin, { provider: "webhook", name: "Second", ...input }));
         const { notes } = await inOrg(() => S.removePlugin(admin, "webhooks"));
         assert.ok(notes.some(n => /secrets/.test(n)));
         assert.equal(await inOrg(() => prisma.integration.count({ where: { provider: "webhook" } })), 0);

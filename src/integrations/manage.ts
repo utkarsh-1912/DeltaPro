@@ -1,7 +1,7 @@
-import { Prisma, type Organization } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma, rootPrisma } from "@/lib/prisma";
 import { audit } from "@/lib/activity";
-import { HttpError, assertFeature, type SessionUser } from "@/lib/api";
+import { HttpError, type SessionUser } from "@/lib/api";
 import { runAsSystem, runWithTenant } from "@/server/context";
 import { connectorFeature, hasFeature } from "@/server/plans";
 import { buildContext } from "./context";
@@ -32,10 +32,8 @@ export type IntegrationInput = {
 };
 
 /** Another connection for a built-in plugin that is already installed, such as a second webhook address. */
-export async function createIntegration(actor: SessionUser, org: Organization, input: IntegrationInput) {
+export async function createIntegration(actor: SessionUser, input: IntegrationInput) {
     const setup = setupOf(input.provider);
-    const feature = connectorFeature(input.provider);
-    if (feature) assertFeature(org, feature);
     await assertPluginActive(input);
     const { config, credentials } = validateFields(setup, input.config, input.credentials);
     const integration = await prisma.integration.create({
@@ -54,13 +52,9 @@ export async function createIntegration(actor: SessionUser, org: Organization, i
 
 export const getIntegration = async (id: string) => serializeIntegration(await load(id));
 
-export async function updateIntegration(actor: SessionUser, org: Organization, id: string, input: Partial<Omit<IntegrationInput, "provider">> & { enabled?: boolean }) {
+export async function updateIntegration(actor: SessionUser, id: string, input: Partial<Omit<IntegrationInput, "provider">> & { enabled?: boolean }) {
     const current = await load(id);
-    if (input.enabled) {
-        const feature = connectorFeature(current.provider);
-        if (feature) assertFeature(org, feature);
-        await assertPluginActive(current);
-    }
+    if (input.enabled) await assertPluginActive(current);
     const setup = await setupFor(current);
     const { config, credentials } = validateFields(
         setup,
@@ -121,6 +115,7 @@ export async function retryDeliveryForOrg(deliveryId: string) {
     if (!delivery) throw new HttpError(404, "Delivery not found.");
     const integration = await load(delivery.integrationId);
     if (!integration.enabled) throw new HttpError(409, "The plugin is stopped. Resume or review it, then retry.");
+    await assertPluginActive(integration);
     return runAsSystem(() => retryDelivery(deliveryId));
 }
 

@@ -14,4 +14,4 @@ const schema = z.object({
 });
 
 /** Adds another connection to an installed built-in plugin. */
-export const POST = route(async ({ req, user, org }) => createIntegration(user, org, await parseBody(req, schema)), { roles: [Role.ADMIN], status: 201 });
+export const POST = route(async ({ req, user }) => createIntegration(user, await parseBody(req, schema)), { roles: [Role.ADMIN], status: 201 });

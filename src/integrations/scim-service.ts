@@ -78,11 +78,12 @@ export async function getScimUser(id: string) {
 }
 
 async function apply(id: string, attrs: ReturnType<typeof fromScimUser>, origin: string) {
-    await requireUser(id);
-    if (attrs.email) {
+    const before = await requireUser(id);
+    if (attrs.email && attrs.email !== before.email) {
         const clash = await rootPrisma.user.findUnique({ where: { email: attrs.email } });
         if (clash && clash.id !== id) throw new HttpError(409, "Another user has this email");
-        await prisma.user.update({ where: { id }, data: { email: attrs.email } });
+        // Nobody has proven the new address yet, and a proven one can claim a company domain.
+        await prisma.user.update({ where: { id }, data: { email: attrs.email, emailVerified: null } });
     }
     const managerId = attrs.managerId === undefined ? undefined
         : attrs.managerId && (await prisma.user.findUnique({ where: { id: attrs.managerId } })) ? attrs.managerId : null;

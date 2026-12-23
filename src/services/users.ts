@@ -7,7 +7,7 @@ import { linkTeamMembersToUser } from "@/lib/people";
 import { containsText, sortedBy, type PageInput } from "@/lib/paging";
 import { countryName, isTimezone, type Region } from "@/lib/region";
 import { emitEvent, scheduleDispatch, type EventType } from "@/integrations/events";
-import { currentOrgId, requireOrgId } from "@/server/context";
+import { requireOrgId } from "@/server/context";
 import { hasFeature } from "@/server/plans";
 import { assertSeatAvailable, getOrganization } from "./organizations";
 import { orgRegion } from "./region";
@@ -106,13 +106,12 @@ function clashError(e: unknown): unknown {
 }
 
 export async function createEmployee(actor: SessionUser | null, input: EmployeeInput, opts: { origin?: string | null; emailVerified?: boolean } = {}) {
-    const orgId = currentOrgId();
-    if (orgId) await assertSeatAvailable(orgId);
     const email = input.email.toLowerCase().trim();
     if (input.role === Role.ADMIN && actor && actor.role !== Role.ADMIN) throw new HttpError(403, "Only an admin can create another admin.");
     await assertPeople([input.managerId]);
     await assertPlace(input);
     const user = await prisma.$transaction(async tx => {
+        await assertSeatAvailable(requireOrgId(), tx);
         const created = await tx.user.create({
             data: {
                 email,
@@ -164,12 +163,9 @@ export async function updateEmployee(actor: SessionUser | null, userId: string, 
     await assertPlace(patch);
     if (before.erasedAt) throw new HttpError(409, "This person's data was erased. Their record can't be changed.");
 
-    if (isActive === true && !before.isActive) {
-        const orgId = currentOrgId();
-        if (orgId) await assertSeatAvailable(orgId);
-    }
     const losesAdmin = before.role === Role.ADMIN && before.isActive && ((patch.role !== undefined && patch.role !== Role.ADMIN) || isActive === false);
     const user = await prisma.$transaction(async tx => {
+        if (isActive === true && !before.isActive) await assertSeatAvailable(requireOrgId(), tx);
         if (actor && losesAdmin) {
             // One at a time, so two admins can't remove each other at the same moment.
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`admins:${requireOrgId()}`}))`;

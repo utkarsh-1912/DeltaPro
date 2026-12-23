@@ -59,8 +59,9 @@ Without `TEST_DATABASE_URL` the database tests are skipped. They refuse any host
 Defined in `src/server/plans.ts`. `route(handler, { feature })` returns 402 with
 `{ error, details: { feature, plan } }` when the organization's plan lacks the feature; pages show
 `UpgradeNotice` from `src/components/use-api.tsx`. Seat limits are checked whenever someone is
-created or reactivated. Connectors are gated by `connectorFeature()`, both when created and when the
-dispatcher delivers.
+created or reactivated, in the same transaction, so two at once can't share the last seat. Connectors are
+gated by `connectorFeature()`: when created, switched on or used by hand (`assertPluginActive`), and when
+the dispatcher or a job runs them.
 
 | Feature key | Starter | Growth | Enterprise |
 |---|---|---|---|

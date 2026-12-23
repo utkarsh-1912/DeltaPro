@@ -16,7 +16,7 @@ const schema = z.object({
     events: z.array(z.string()).optional(),
 });
 
-export const PATCH = route<{ id: string }>(async ({ req, user, org, params }) => updateIntegration(user, org, params.id, await parseBody(req, schema)), { roles: [Role.ADMIN] });
+export const PATCH = route<{ id: string }>(async ({ req, user, params }) => updateIntegration(user, params.id, await parseBody(req, schema)), { roles: [Role.ADMIN] });
 
 export const DELETE = route<{ id: string }>(async ({ user, params }) => {
     await deleteIntegration(user, params.id);

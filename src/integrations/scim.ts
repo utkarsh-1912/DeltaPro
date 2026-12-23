@@ -63,7 +63,8 @@ export function applyPatchOps(ops: any[]): Record<string, any> {
         if (p === "active") out.active = value === true || value === "True" || value === "true";
         else if (p === "displayname" || p === "name.formatted") out.name = value;
         else if (p === "title") out.designation = value;
-        else if (p.startsWith("emails")) out.email = typeof value === "string" ? value : value?.[0]?.value;
+        else if (p.startsWith("emails")) out.email = (typeof value === "string" ? value : value?.[0]?.value)?.toLowerCase();
+        else if (p === "username") out.email ??= typeof value === "string" ? value.toLowerCase() : undefined;
         else if (p.startsWith("phonenumbers")) out.phoneNumber = typeof value === "string" ? value : value?.[0]?.value;
         else if (p.endsWith(":department") || p === "department") out.department = value;
         else if (p.endsWith(":employeenumber") || p === "externalid") out.employeeId = value;

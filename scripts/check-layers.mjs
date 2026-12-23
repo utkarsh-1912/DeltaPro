@@ -4,23 +4,22 @@
 //   application   src/services/**, src/integrations/**      → business rules and transactions
 //   data          src/lib/prisma.ts, src/server/db/**       → tenant-scoped Prisma client
 // Fails the build when a file reaches past its neighbour tier.
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, posix, relative, sep } from "node:path";
 
 const root = process.cwd();
 const src = join(root, "src");
 
+const isApi = f => f.startsWith("app/api/") || (f.startsWith("app/") && f.endsWith("/route.ts"));
+const isUi = f => !isApi(f) && /^(app|components|hooks)\//.test(f);
+const isApplication = f => /^(services|integrations|ai)\//.test(f);
+const isData = f => f.startsWith("server/db/") || /^lib\/prisma\.ts$/.test(f);
+
 const RULES = [
-    {
-        name: "API routes and UI must not touch the database client",
-        applies: f => f.startsWith("app/") || f.startsWith("components/"),
-        banned: [/["']@\/lib\/prisma["']/, /["']@\/server\/db(\/[^"']*)?["']/],
-    },
-    {
-        name: "UI must not import server-side services or integrations",
-        applies: f => f.startsWith("components/") || (f.startsWith("app/") && !f.startsWith("app/api/") && /\.(tsx|ts)$/.test(f)),
-        banned: [/["']@\/services\/[^"']+["']/, /["']@\/integrations\/[^"']+["']/, /["']@\/server\/[^"']+["']/],
-    },
+    { name: "API routes and UI must not touch the database client", from: f => isApi(f) || isUi(f), to: isData },
+    { name: "UI must not import API code, services, integrations or server code", from: isUi, to: f => isApi(f) || isApplication(f) || f.startsWith("server/") },
+    { name: "Services, shared and data code must not import the API or UI", from: f => !isApi(f) && !isUi(f), to: f => isApi(f) || isUi(f) },
+    { name: "Data code must not import services", from: isData, to: isApplication },
 ];
 
 function walk(dir) {
@@ -30,16 +29,23 @@ function walk(dir) {
     });
 }
 
+// Imports over several lines, `import()` and re-exports count too. Type-only imports disappear at build time.
+const IMPORT = /\b(?:import|export)\s+(type\s)?[^;'"]*?\bfrom\s*["']([^"']+)["']|\bimport\s*\(?\s*["']([^"']+)["']/g;
+
+function target(file, spec) {
+    const path = spec.startsWith("@/") ? spec.slice(2) : spec.startsWith(".") ? posix.join(posix.dirname(file), spec) : null;
+    return path && [path, `${path}.ts`, `${path}.tsx`, `${path}/index.ts`, `${path}/index.tsx`].find(p => /\.tsx?$/.test(p) && existsSync(join(src, p)));
+}
+
 const violations = [];
-for (const file of walk(src)) {
-    const rel = relative(src, file).split(sep).join("/");
-    const lines = readFileSync(file, "utf8").split("\n");
-    for (const rule of RULES) {
-        if (!rule.applies(rel)) continue;
-        lines.forEach((line, i) => {
-            if (!/^\s*(import|export)\b/.test(line) || /^\s*import\s+type\b/.test(line)) return;
-            if (rule.banned.some(re => re.test(line))) violations.push(`src/${rel}:${i + 1}  ${rule.name}\n    ${line.trim()}`);
-        });
+for (const full of walk(src)) {
+    const file = relative(src, full).split(sep).join("/");
+    const text = readFileSync(full, "utf8");
+    for (const m of text.matchAll(IMPORT)) {
+        const to = !m[1] && target(file, m[2] ?? m[3]);
+        if (!to) continue;
+        const line = text.slice(0, m.index).split("\n").length;
+        for (const rule of RULES) if (rule.from(file) && rule.to(to)) violations.push(`src/${file}:${line}  ${rule.name}\n    imports src/${to}`);
     }
 }
 

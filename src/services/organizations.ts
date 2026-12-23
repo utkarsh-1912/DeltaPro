@@ -99,15 +99,17 @@ export async function resolveOrganizationForSignup(email: string, companyName?: 
     return { organization, role: Role.ADMIN, created: true };
 }
 
-export async function seatsUsed(orgId: string): Promise<number> {
-    return rootPrisma.user.count({ where: { organizationId: orgId, isActive: true } });
+export async function seatsUsed(orgId: string, db: Pick<Db, "user"> = rootPrisma as unknown as Db): Promise<number> {
+    return db.user.count({ where: { organizationId: orgId, isActive: true } });
 }
 
-export async function assertSeatAvailable(orgId: string) {
-    const org = await getOrganization(orgId);
+/** Pass the transaction that adds the person: it then holds the organization, so two at once can't share the last seat. */
+export async function assertSeatAvailable(orgId: string, tx?: Pick<Db, "$queryRaw" | "organization" | "user">) {
+    if (tx) await lockOrganization(tx, orgId);
+    const org = tx ? await tx.organization.findUnique({ where: { id: orgId } }) : await getOrganization(orgId);
     if (!org) throw new HttpError(404, "Organization not found.");
     const limit = seatLimitOf(org);
-    if (limit !== null && (await seatsUsed(orgId)) >= limit) {
+    if (limit !== null && (await seatsUsed(orgId, tx)) >= limit) {
         throw new HttpError(402, `${org.name} has used all ${limit} seats on the ${PLANS[org.plan].name} plan. Upgrade or deactivate someone first.`);
     }
 }

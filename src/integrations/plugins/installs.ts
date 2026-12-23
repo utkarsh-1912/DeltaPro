@@ -1,8 +1,11 @@
 import { Role, type PluginInstall, type Prisma } from "@prisma/client";
 import { prisma, rootPrisma } from "@/lib/prisma";
 import { audit, notify, type Db } from "@/lib/activity";
+import { assertFeature } from "@/lib/api";
 import { HttpError } from "@/lib/errors";
-import { runWithTenant } from "@/server/context";
+import { requireOrgId, runWithTenant } from "@/server/context";
+import { connectorFeature } from "@/server/plans";
+import { getOrganization } from "@/services/organizations";
 import { PRIVATE_PROVIDER } from "../connectors/plugin";
 import { CATALOGUE, DIGESTS, builtIn, builtInFor } from "./catalogue";
 import { digestOf, newAsks, type PluginManifest } from "./manifest";
@@ -45,8 +48,10 @@ export async function reconcileInstalls(organizationId?: string) {
     }
 }
 
-/** Stops a connection from being made or switched on without an agreement behind it. */
+/** Stops a connection from being made, switched on or used by hand without the plan and an agreement behind it. */
 export async function assertPluginActive(integration: { id?: string; provider: string }) {
+    const feature = connectorFeature(integration.provider), org = await getOrganization(requireOrgId());
+    if (feature && org) assertFeature(org, feature);
     const install = integration.provider === PRIVATE_PROVIDER
         ? await prisma.pluginInstall.findFirst({ where: { integrationId: integration.id ?? "" } })
         : await prisma.pluginInstall.findFirst({ where: { key: builtInFor(integration.provider)?.id ?? "" } });
